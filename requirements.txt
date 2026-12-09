@@ -1,0 +1,21 @@
+# Ses Temizleyici — Python bağımlılıkları (Python 3.12)
+# Kurulum:
+#   pip install torch==2.11.0+cu130 torchaudio==2.11.0+cu130 --index-url https://download.pytorch.org/whl/cu130
+#   pip install -r requirements.txt
+# Notlar:
+# - resemble-enhance için deepspeed gerekmez; proje kökündeki vendor/ yer tutucusu kullanılır.
+# - resemble-enhance eski pinleri (torch==2.1.1 vb.) yok sayılır; yukarıdaki sürümlerle çalışıyor.
+# - Modeller ilk kullanımda otomatik iner (Resemble HF, DPDFNet HF ~14MB).
+torch>=2.11
+torchaudio>=2.11
+resemble-enhance
+omegaconf
+rich
+pandas
+matplotlib
+tabulate
+dpdfnet
+onnxruntime-gpu
+soundfile
+scipy
+numpy

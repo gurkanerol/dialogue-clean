@@ -1,0 +1,30 @@
+# Çalışma dosyaları (sunucu her istekte yeniden oluşturur)
+tmp/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node / OS / editör
+node_modules/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Model önbellekleri (kullanılmıyor veya ilk kullanımda iner)
+.cache/
+models_sgmse/
+checkpoints/
+models/
+
+# Ortam / yerel sırlar
+.env
+*.local
+
+# Yerel proje notlari (paylasilmaz)
+PROJE-NOTLARI.md
+docs/

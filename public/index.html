@@ -1,0 +1,1756 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dialogue Clean</title>
+  <style>
+    :root{
+      --bg:#141618;
+      --bg2:#1b1f22;
+      --panel:#202527;
+      --panel2:#1a1e20;
+      --line:#343b3f;
+      --line2:#2a2f32;
+      --text:#d7dde1;
+      --muted:#8a949b;
+      --dim:#667075;
+      --voice:#7fd3a6;
+      --noise:#f0a35a;
+      --air:#7eb6e6;
+      --accent:#d8c46a;
+      --danger:#e07a6a;
+      --ok:#7fd3a6;
+      --shadow: 0 10px 30px rgba(0,0,0,.35);
+      --radius:10px;
+      --font: "Bahnschrift", "DIN Alternate", "Segoe UI", "Arial Narrow", sans-serif;
+      --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0; color:var(--text); font-family:var(--font); background:
+      radial-gradient(1200px 500px at 20% -10%, #2a3135 0%, transparent 60%),
+      linear-gradient(180deg, #121416 0%, #0f1113 100%);
+      background-repeat:no-repeat;
+      background-attachment:fixed;
+      background-size:100% 100vh, 100% 100vh;
+      letter-spacing:.2px;
+    }
+    .wrap{max-width:1280px; margin:28px auto; padding:0 18px;}
+    .plugin{
+      background:linear-gradient(180deg, #2a2f33 0%, #1f2427 100%);
+      border:1px solid #3a4145; border-radius:14px; box-shadow:var(--shadow); overflow:hidden;
+    }
+    .plugin-header{
+      display:flex; align-items:center; justify-content:space-between; gap:16px;
+      padding:14px 18px; background:linear-gradient(180deg,#2d3337,#23282b);
+      border-bottom:1px solid #3a4044;
+    }
+    .header-left{display:flex; align-items:center; gap:18px;}
+    .logo{
+      font-size:15px; font-weight:700; letter-spacing:2px; color:#f0f2f3; text-transform:uppercase;
+      display:flex; align-items:center; gap:10px;
+    }
+    .logo-texts{display:flex; flex-direction:column; line-height:1.35;}
+    .logo-sub{font-size:9.5px; font-weight:400; letter-spacing:1.6px; color:#9fb0a8; text-transform:uppercase;}
+    .logo-wave{flex:0 0 auto; display:block;}
+    .preset{
+      display:flex; align-items:center; gap:8px; background:#171a1c; border:1px solid #3a3f43;
+      padding:7px 10px; border-radius:5px; min-width:0; flex:1 1 340px; max-width:640px;
+    }
+    .preset .label{color:var(--dim); font-size:10px; text-transform:uppercase; letter-spacing:1.2px; margin-right:6px;}
+    .preset .name{font-size:13px; color:#e6eaec; flex:1;}
+    .preset .arrows{color:var(--muted); font-size:12px; letter-spacing:4px;}
+    .preset-select{
+      flex:1; min-width:220px; max-width:420px;
+      background:#161a1c; color:#e6eaec;
+      border:1px solid #3a4145; border-radius:6px;
+      padding:8px 32px 8px 10px;
+      font-size:13px; font-family:"Segoe UI", Tahoma, Arial, sans-serif;
+      font-weight:400;
+      line-height:1.4;
+      outline:none; cursor:pointer;
+      color-scheme: dark;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+      appearance:none; -webkit-appearance:none; -moz-appearance:none;
+      background-image:
+        linear-gradient(45deg, transparent 50%, #aeb7bc 50%),
+        linear-gradient(135deg, #aeb7bc 50%, transparent 50%),
+        linear-gradient(to bottom, #1a1f22, #14181a);
+      background-position:
+        calc(100% - 15px) calc(50% - 2px),
+        calc(100% - 10px) calc(50% - 2px),
+        0 0;
+      background-size:5px 5px, 5px 5px, 100% 100%;
+      background-repeat:no-repeat;
+    }
+    .preset-select:hover{ border-color:rgba(127,211,166,.6); color:#7fd3a6; }
+    .preset-select:focus{ border-color:var(--accent); box-shadow:0 0 0 1px rgba(216,196,106,.18); }
+    .preset-select option, .preset-select optgroup{
+      background-color:#1a1f22 !important;
+      color:#e6eaec !important;
+      font-family:"Segoe UI", Tahoma, Arial, sans-serif !important;
+      font-size:13px !important;
+      font-weight:400;
+      padding:8px 10px;
+    }
+    .preset-select option:hover{
+      background-color:#23282c !important;
+      color:#7fd3a6 !important;
+    }
+    .preset-select option:checked{
+      background-color:rgba(240,163,90,.22) !important;
+      color:#f0a35a !important;
+    }
+    #presetBox.preset-active #presetSelect{color:#f0a35a; border-color:rgba(240,163,90,.65);}
+    .preset-nav{ width:26px; height:26px; font-size:14px; line-height:1; padding:0; }
+    /* Özel preset popup'ı (native select yerine; koyu tema garantili) */
+    .custom-select{position:relative; flex:1; min-width:0;}
+    .preset-btn{
+      width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px;
+      background:#161a1c; color:#f0a35a; border:1px solid rgba(240,163,90,.65); border-radius:6px;
+      padding:8px 10px; font-size:13px; font-weight:400; font-family:"Segoe UI", Tahoma, Arial, sans-serif;
+      cursor:pointer; text-align:left;
+    }
+    .preset-btn:hover{color:#7fd3a6; border-color:rgba(127,211,166,.6);}
+    .preset-btn .preset-caret{color:#aeb7bc; font-size:11px; flex:0 0 auto;}
+    #presetBtnText{flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+    .preset-popup{
+      position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:60;
+      background:#1a1f22; border:1px solid rgba(240,163,90,.65); border-radius:6px;
+      box-shadow:0 12px 30px rgba(0,0,0,.55); max-height:290px; overflow:auto; padding:4px;
+    }
+    .preset-opt{
+      padding:8px 10px; font-size:12px; font-weight:400; color:#c9d3d8; cursor:pointer; border-radius:4px;
+      font-family:"Segoe UI", Tahoma, Arial, sans-serif; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    }
+    .preset-opt:hover{color:#7fd3a6;}
+    .preset-opt.selected{color:#f0a35a; background:rgba(240,163,90,.12);}
+    .tier-dot{display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:9px; vertical-align:1px; background:#bf5af2;}
+    .tier-legend{display:flex; gap:14px; padding:6px 10px 8px; border-bottom:1px solid #2b3236; margin-bottom:4px; font-size:10px; color:#8a949b; letter-spacing:.6px; text-transform:uppercase;}
+    .tier-legend i{display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:0;}
+    .hidden{display:none !important;}
+    .header-right{display:flex; flex-direction:row; align-items:center; gap:8px; color:var(--muted); font-size:12px;}
+    .icon-btn{
+      width:30px; height:30px; display:grid; place-items:center; background:#1a1e20; border:1px solid #3a4044;
+      color:#aab3b8; border-radius:5px; cursor:pointer; font-size:13px;
+    }
+    .icon-btn:hover{color:#fff; border-color:#596266;}
+    .main{
+      display:grid; grid-template-columns: minmax(0,1fr) 320px; gap:0; min-height:560px; align-items:stretch;
+    }
+    /* LEFT MIXER — kaldırıldı (gizli; preset değerleri arka planda çalışmaya devam eder) */
+    .mixer{ display:none !important; }
+    .section-title{
+      font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:1.8px; margin-bottom:16px;
+      display:flex; align-items:center; justify-content:space-between;
+    }
+    .strips{display:grid; grid-template-columns: repeat(3, 1fr); gap:14px; flex:0 0 auto;}
+    .strip{
+      background:linear-gradient(180deg,#1a1f22,#171b1d); border:1px solid #2f3639; border-radius:8px;
+      padding:14px 10px 12px; display:flex; flex-direction:column; align-items:center; min-height:420px;
+    }
+    .strip-name{
+      font-size:12px; font-weight:700; letter-spacing:1.6px; text-transform:uppercase; margin-bottom:10px;
+    }
+    .strip.voice .strip-name{color:var(--voice);}
+    .strip.noise .strip-name{color:var(--noise);}
+    .strip.air .strip-name{color:var(--air);}
+    .readout{
+      font-family:var(--mono); font-size:12px; color:#dfe5e8; background:#0f1214; border:1px solid #2d3438;
+      padding:6px 6px; width:100%; text-align:center; border-radius:4px; margin-bottom:10px; min-height:30px;
+    }
+    .readout span{color:var(--muted); font-size:10px; margin-left:2px;}
+    .fader-area{
+      flex:1; width:100%; display:flex; justify-content:center; align-items:stretch; padding:8px 0 10px; position:relative;
+      min-height:280px;
+    }
+    .fader-slot{
+      position:relative; width:46px; height:260px; margin:0 auto;
+      display:flex; align-items:center; justify-content:center;
+    }
+    .fader-track{
+      position:absolute; left:50%; top:0; transform:translateX(-50%);
+      width:10px; height:100%; background:#0d1011; border:1px solid #2a2f32; border-radius:10px;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,.4);
+    }
+    .fader-fill{
+      position:absolute; left:2px; right:2px; bottom:2px; border-radius:8px; height:50%;
+      background:linear-gradient(180deg, rgba(127,211,166,.9), rgba(127,211,166,.25));
+      pointer-events:none;
+    }
+    .strip.noise .fader-fill{background:linear-gradient(180deg, rgba(240,163,90,.95), rgba(240,163,90,.25));}
+    .strip.air .fader-fill{background:linear-gradient(180deg, rgba(126,182,230,.95), rgba(126,182,230,.25));}
+    .fader-scale{
+      position:absolute; left:0; top:12px; height:260px; width:100%; pointer-events:none;
+      font-size:9px; color:#5a6469; font-family:var(--mono);
+    }
+    .fader-scale .t{position:absolute; right:calc(50% + 18px); transform:translateY(-50%);}
+    .fader-scale .l{position:absolute; left:calc(50% + 18px); right:8px; height:1px; background:#2a3033; transform:translateY(-50%);}
+    .fader-scale .l.zero{background:#596469;}
+    input[type=range].v{
+      -webkit-appearance:none; appearance:none;
+      position:absolute; left:50%; top:50%;
+      width:260px; height:46px; margin:0;
+      transform:translate(-50%,-50%) rotate(-90deg);
+      transform-origin:center center;
+      background:transparent; cursor:pointer; z-index:5;
+    }
+    input[type=range].v:focus{outline:none;}
+    input[type=range].v::-webkit-slider-runnable-track{
+      height:10px; background:transparent; border:none;
+    }
+    input[type=range].v::-webkit-slider-thumb{
+      -webkit-appearance:none; appearance:none;
+      width:28px; height:18px; border-radius:3px;
+      background:linear-gradient(180deg,#d8dde0,#8e979d);
+      border:1px solid #111; box-shadow:0 1px 3px rgba(0,0,0,.7);
+      margin-top:-4px;
+    }
+    input[type=range].v::-moz-range-track{height:10px; background:transparent; border:none;}
+    input[type=range].v::-moz-range-thumb{
+      width:28px; height:18px; border-radius:3px; background:linear-gradient(180deg,#d8dde0,#8e979d);
+      border:1px solid #111; box-shadow:0 1px 3px rgba(0,0,0,.7);
+    }
+    .strip-buttons{display:flex; gap:8px; width:100%; margin-top:auto; padding-top:10px;}
+    .sbtn{
+      flex:1; background:#14181a; border:1px solid #3a4246; color:#8f999e; font-size:11px; font-weight:700;
+      padding:8px 0; border-radius:4px; cursor:pointer; font-family:var(--font); letter-spacing:.8px;
+    }
+    .sbtn:hover{border-color:#6a757a; color:#dce2e6;}
+    .sbtn.active-m{background:#6a2e2a; color:#ffd7d2; border-color:#a44a43;}
+    .sbtn.active-s{background:#2f5a3f; color:#d9ffe9; border-color:#5ea57a;}
+    .strip-meta{margin-top:8px; font-size:10px; color:var(--dim); text-align:center; min-height:14px; letter-spacing:.4px;}
+    /* CENTER DISPLAY */
+    .display-wrap{
+      padding:20px; background:linear-gradient(180deg,#1d2124,#181c1f); display:flex; flex-direction:column; min-width:0; overflow:hidden;
+    }
+    .display-top{
+      display:flex; align-items:center; justify-content:space-between; gap:10px 14px; margin-bottom:12px; flex-wrap:wrap;
+    }
+    .display-tabs{display:flex; gap:8px; flex-wrap:wrap;}
+    .tab{
+      background:#141718; border:1px solid #343a3e; color:#8f999e; padding:7px 12px; border-radius:4px;
+      font-size:11px; letter-spacing:1px; text-transform:uppercase; cursor:pointer; font-family:var(--font);
+    }
+    .tab.active{color:#eaf0f2; border-color:#7a858b; background:#202628;}
+    .tab.voice.active{border-color:rgba(127,211,166,.7); color:var(--voice);}
+    .tab.noise.active{border-color:rgba(240,163,90,.7); color:var(--noise);}
+    .tab.air.active{border-color:rgba(126,182,230,.7); color:var(--air);}
+    .display-meta{font-size:11px; color:var(--muted); font-family:var(--mono); flex:0 1 220px; min-width:0; text-align:right;}
+    .screen{
+      height:360px; min-height:360px; max-height:360px; flex:0 0 360px; background:
+        linear-gradient(180deg, rgba(127,211,166,.03), rgba(0,0,0,0) 30%),
+        #121618;
+      border:1px solid #3a4145; border-radius:6px; position:relative; overflow:hidden;
+    }
+    .screen-grid{
+      position:absolute; inset:0;
+      background-image:
+        linear-gradient(to right, rgba(255,255,255,.035) 1px, transparent 1px),
+        linear-gradient(to top, rgba(255,255,255,.035) 1px, transparent 1px);
+      background-size: 12.5% 20%;
+    }
+    .screen-grid:before{
+      content:""; position:absolute; left:0; right:0; top:50%; height:1px; background:rgba(255,255,255,.08);
+    }
+    #waveCanvas{position:absolute; inset:0; width:100%; height:100%; display:block; cursor:pointer;}
+    #waveCanvas.scrubbing{cursor:grabbing;}
+    .screen-labels{
+      position:absolute; inset:10px 10px auto 10px; display:flex; justify-content:space-between; gap:10px;
+      font-size:10px; color:#7f8a90; font-family:var(--mono); pointer-events:none;
+    }
+    .screen-hz{
+      position:absolute; left:10px; right:10px; bottom:8px; display:flex; justify-content:space-between;
+      font-size:10px; color:#6d787e; font-family:var(--mono); pointer-events:none;
+    }
+    .range-info{
+      position:absolute; left:10px; bottom:26px; font-size:10px; color:#7f8a90; font-family:var(--mono);
+      pointer-events:none; background:rgba(0,0,0,.35); padding:4px 8px; border-radius:4px; border:1px solid rgba(255,255,255,.06);
+    }
+    .range-info.has-range{color:#f0a35a; border-color:rgba(240,163,90,.5);}
+    .screen-readout{
+      position:absolute; top:10px; right:10px; font-size:11px; color:#cfd8dc; font-family:var(--mono);
+      background:rgba(0,0,0,.35); padding:6px 8px; border-radius:4px; border:1px solid rgba(255,255,255,.06);
+      text-align:right; line-height:1.6; pointer-events:none;
+    }
+    .screen-empty{
+      position:absolute; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:10px;
+      color:#6f7a80; text-align:center; padding:24px;
+      transform:translateY(-78px);
+    }
+    .screen-empty .big{font-size:14px; letter-spacing:1.5px; text-transform:uppercase; color:#98a3a9;}
+    .screen-empty .small{font-size:12px; color:#c3d0c7; max-width:420px; line-height:1.6; letter-spacing:.4px; font-weight:300;}
+    .empty-upload-icon{display:block; margin:0 auto; opacity:.35;}
+    .curve-legend{
+      display:flex; gap:16px; align-items:center; margin-top:12px; flex-wrap:wrap;
+      font-size:11px; color:var(--muted);
+    }
+    .player-bar{
+      margin-top:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+      background:linear-gradient(180deg,#1c2124,#14181a); border:1px solid #2f3639; border-radius:8px;
+      padding:10px 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+    }
+    .player-bar .player-label{
+      font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:1.6px; white-space:nowrap;
+    }
+    .play-btn{
+      width:52px; height:31px; flex:0 0 auto; display:grid; place-items:center;
+      background:#14181a; border:1px solid #3a4246;
+      color:#8f999e; border-radius:4px; cursor:pointer; font-size:13px; line-height:1;
+      font-family:var(--font); padding:0;
+    }
+    .play-btn:hover{border-color:#5ea57a; color:#7fd3a6; background:rgba(127,211,166,.08);}
+    .player-time{
+      font-family:var(--mono); font-size:11px; color:#aeb8bd; min-width:38px; text-align:center;
+      font-variant-numeric:tabular-nums; white-space:nowrap;
+    }
+    .seek-bar{flex:1 1 auto; min-width:0; -webkit-appearance:none; appearance:none; height:20px; background:transparent; cursor:pointer; margin:0;}
+    .seek-bar:focus{outline:none;}
+    .seek-bar::-webkit-slider-runnable-track{height:6px; background:#0d1011; border:1px solid #2a2f32; border-radius:99px;}
+    .seek-bar::-webkit-slider-thumb{
+      -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:3px; margin-top:-5px;
+      background:linear-gradient(180deg,#d8dde0,#8e979d); border:1px solid #111; box-shadow:0 1px 3px rgba(0,0,0,.7);
+    }
+    .seek-bar::-moz-range-track{height:6px; background:#0d1011; border:1px solid #2a2f32; border-radius:99px;}
+    .seek-bar::-moz-range-thumb{
+      width:14px; height:14px; border-radius:3px; background:linear-gradient(180deg,#d8dde0,#8e979d);
+      border:1px solid #111; box-shadow:0 1px 3px rgba(0,0,0,.7);
+    }
+    .vol-bar{flex:0 0 96px; width:96px; -webkit-appearance:none; appearance:none; height:20px; background:transparent; cursor:pointer; margin:0;}
+    .vol-bar:focus{outline:none;}
+    .vol-bar::-webkit-slider-runnable-track{height:6px; background:#0d1011; border:1px solid #2a2f32; border-radius:99px;}
+    .vol-bar::-webkit-slider-thumb{
+      -webkit-appearance:none; appearance:none; width:12px; height:12px; border-radius:3px; margin-top:-4px;
+      background:linear-gradient(180deg,#d8dde0,#8e979d); border:1px solid #111; box-shadow:0 1px 3px rgba(0,0,0,.7);
+    }
+    .vol-bar::-moz-range-track{height:6px; background:#0d1011; border:1px solid #2a2f32; border-radius:99px;}
+    .vol-bar::-moz-range-thumb{
+      width:12px; height:12px; border-radius:3px; background:linear-gradient(180deg,#d8dde0,#8e979d);
+      border:1px solid #111; box-shadow:0 1px 3px rgba(0,0,0,.7);
+    }
+    .player-bar audio{display:none;}
+    .loop-btn{flex:0 0 auto; padding:8px 12px;}
+    .leg{display:flex; align-items:center; gap:8px;}
+    .sw{width:14px; height:3px; border-radius:2px; background:var(--voice);}
+    .sw.n{background:var(--noise);}
+    .sw.a{background:var(--air);}
+    .sw.g{background:#7f888d;}
+    .transport{
+      margin:0 0 14px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+      min-width:0;
+    }
+    .upload-options{
+      display:flex; align-items:center; gap:16px; flex-wrap:wrap; flex:0 0 auto;
+      background:linear-gradient(180deg,#1a1f22,#171b1d); border:1px solid #2f3639; border-radius:8px;
+      padding:12px 14px;
+    }
+    .norm-stack{display:flex; flex-direction:column; gap:6px; min-width:0;}
+    .norm-stack .display-meta{flex:none; text-align:right;}
+    .fmt-inline{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); letter-spacing:.6px; text-transform:uppercase;}
+    .fmt-inline .small-select{width:auto; min-width:140px;}
+    #loudnormDb{flex:0 0 110px; width:110px;}
+    #loudnormWrap{flex-wrap:nowrap;}
+    #loudnormVal{
+      flex:0 0 56px; width:56px; min-width:56px; text-align:center;
+      display:inline-block; white-space:nowrap; font-variant-numeric:tabular-nums;
+    }
+    #loudnormDb::-webkit-slider-runnable-track{
+      height:8px; border-radius:99px; border:1px solid #2a2f32;
+      background:linear-gradient(90deg,#7fd3a6 0%,#d8c46a 55%,#e07a6a 100%);
+    }
+    #loudnormDb::-moz-range-track{
+      height:8px; border-radius:99px; border:1px solid #2a2f32;
+      background:linear-gradient(90deg,#7fd3a6 0%,#d8c46a 55%,#e07a6a 100%);
+    }
+    .dropzone{
+      position:relative; overflow:hidden;
+      display:flex; align-items:center; gap:14px;
+      min-height:72px; flex:1 1 420px;
+      background:linear-gradient(180deg,#171b1d,#14181a);
+      color:#dbe2e6; border:1px dashed #4a555a; padding:12px 16px; border-radius:8px;
+      cursor:pointer; transition:border-color .15s ease, background .15s ease, box-shadow .15s ease;
+      outline:none;
+    }
+    .dropzone:hover, .dropzone:focus-visible{border-color:#5ea57a; background:linear-gradient(180deg,#1a241e,#141a16);}
+    .dropzone:hover .dropzone-icon, .dropzone:focus-visible .dropzone-icon{color:#7fd3a6; border-color:#5ea57a;}
+    .dropzone.drag{
+      border-color:var(--accent);
+      background:linear-gradient(180deg,#22261f,#171b18);
+      box-shadow:0 0 0 2px rgba(216,196,106,.12) inset;
+    }
+    .dropzone input{
+      position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100%;
+    }
+    .dropzone-icon{
+      width:38px; height:38px; border-radius:8px; flex:0 0 auto;
+      display:grid; place-items:center;
+      background:#101314; border:1px solid #343c40; color:var(--accent); font-size:18px;
+    }
+    .dropzone-text{min-width:0; display:flex; flex-direction:column; gap:4px;}
+    .dropzone-title{font-size:13px; color:#e6eaec; line-height:1.3;}
+    .dropzone-sub{font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+    audio{height:36px; width:100%;}
+    audio{filter: invert(1) hue-rotate(180deg) saturate(.3) brightness(.9); opacity:.85;}
+    /* RIGHT PANEL */
+    .side{
+      padding:20px 18px; border-left:1px solid #33393d; background:linear-gradient(180deg,#23282b,#1d2225);
+      display:flex; flex-direction:column; gap:14px; min-width:0; overflow:auto;
+    }
+    .panel-box{
+      background:#171b1d; border:1px solid #2f3639; border-radius:8px; padding:14px;
+    }
+    .compact-output{margin-top:2px;}
+    .output-row{display:flex; align-items:center; gap:10px; justify-content:space-between;}
+    .inline-check{display:flex; align-items:center; gap:8px; font-size:13px; color:#cfd6da; cursor:pointer;}
+    .inline-check input{accent-color: var(--voice);}
+    .small-select-inline{width:auto; min-width:96px;}
+    .panel-box h3{
+      margin:0 0 12px; font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:1.6px; font-weight:600;
+    }
+    .toggle-row{
+      display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 0;
+      border-bottom:1px solid #262c2f; font-size:13px; color:#cfd6da;
+    }
+    .toggle-row:last-child{border-bottom:0; padding-bottom:0;}
+    .toggle-row:first-of-type{padding-top:0;}
+    .toggle-row label{display:flex; align-items:center; gap:10px; cursor:pointer;}
+    .toggle-row input[type=checkbox]{width:16px; height:16px; accent-color: var(--voice);}
+    .small-select{
+      width:100%; background:#14181a; color:#dbe2e6; border:1px solid #3a3f43; padding:9px 10px; border-radius:5px;
+      font-family:"Segoe UI", Tahoma, Arial, sans-serif; font-size:13px; font-weight:400; color-scheme: dark; outline:none;
+    }
+    .small-select:focus{ border-color:#6a757a; }
+    .small-select option, #presetSelect option, select option {
+      background:#1a1f22;
+      color:#e6eaec;
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      padding:6px;
+    }
+    #presetSelect {
+      color-scheme: dark;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      color:#e6eaec;
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+    }
+    #presetSelect:focus { outline: 1px solid #596266; border-radius:4px; }
+    select.small-select, .small-select { color-scheme: dark; }
+    .process-btn{
+      width:100%; background:#14181a; color:#8f999e; border:1px solid #3a4246;
+      padding:13px 16px; border-radius:4px; font-size:13px; font-weight:700; letter-spacing:1.2px; text-transform:uppercase;
+      cursor:pointer; font-family:var(--font);
+    }
+    .process-btn:hover{border-color:#5ea57a; color:#7fd3a6; background:rgba(127,211,166,.08);}
+    .process-btn:disabled{background:#2f5a3f; color:#d9ffe9; border-color:#5ea57a; opacity:.85; cursor:wait;}
+    .download-btn{
+      width:100%; background:#1a1f22; color:#d5dcdf; border:1px solid #4a555a; padding:11px 16px; border-radius:6px;
+      font-size:13px; font-weight:600; letter-spacing:.6px; cursor:pointer; font-family:var(--font);
+      display:none; text-align:center; text-decoration:none;
+    }
+    .download-btn:hover{border-color:#f0a35a; color:#f0a35a; background:rgba(240,163,90,.08);}
+    .status{
+      font-size:12px; color:var(--muted); line-height:1.5; min-height:36px; padding:10px 0 0;
+      border-top:1px solid #2a3033; margin-top:auto;
+    }
+    .status.err{color:#f09a8d;}
+    .status.ok{color:#8ed8ad;}
+    .meter{
+      height:6px; background:#0f1213; border:1px solid #2d3438; border-radius:99px; overflow:hidden; margin-top:10px;
+    }
+    .meter > div{height:100%; width:0%; background:linear-gradient(90deg, var(--voice), var(--accent)); transition:width .2s;}
+    .footnote{
+      padding:10px 18px; border-top:1px solid #33393d; background:#161a1c; color:#6f7a80; font-size:11px;
+      display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    }
+    .footnote code{color:#98a4aa; font-family:var(--mono);}
+    @media (max-width: 1180px){
+      .main{grid-template-columns: minmax(0,1fr);}
+      .side{grid-column:1 / -1; border-left:0; border-top:1px solid #33393d;}
+    }
+    @media (max-width: 860px){
+      .main{grid-template-columns: 1fr;}
+      .mixer{border-right:0; border-bottom:1px solid #33393d;}
+      .strips{max-width:420px;}
+      .display-wrap{min-height:420px;}
+      .display-meta{flex:1 1 100%; text-align:left;}
+    }
+    @media (max-width: 640px){
+      .preset{flex:1 1 100%; max-width:none;}
+      .preset-btn{font-size:12px;}
+      .transport{gap:10px;}
+      .dropzone{flex:1 1 100%;}
+      .upload-options{flex:1 1 100%;}
+      .screen{height:300px; min-height:300px; max-height:300px; flex-basis:300px;}
+      .plugin-header{flex-wrap:wrap;}
+    }
+    </style>
+</head>
+<body>
+  <div class="wrap">
+
+
+    <div class="plugin">
+      <div class="plugin-header">
+        <div class="header-left">
+          <div class="logo"><svg class="logo-wave" width="34" height="24" viewBox="0 0 34 24" aria-hidden="true"><rect x="1" y="8" width="3" height="8" rx="1.5" fill="#d8c46a"/><rect x="7" y="5" width="3" height="14" rx="1.5" fill="#d8c46a"/><rect x="13" y="2" width="3" height="20" rx="1.5" fill="#d8c46a"/><rect x="19" y="6" width="3" height="12" rx="1.5" fill="#7fd3a6"/><rect x="25" y="3.5" width="3" height="17" rx="1.5" fill="#7fd3a6"/><rect x="31" y="7.5" width="2.5" height="9" rx="1.25" fill="#7fd3a6"/></svg><span class="logo-texts"><span class="logo-name">Dialogue Clean</span><span class="logo-sub" data-i18n="logoSub">Gürültü azaltma aracı</span></span></div>
+        </div>
+        <div class="header-right">
+          <button class="icon-btn" id="langBtn" title="Language / Dil" style="font-size:11px; font-weight:700;">EN</button>
+          <button class="icon-btn" id="btnReset" title="Ayarları sıfırla">↺</button>
+        </div>
+      </div>
+
+      <div class="main">
+        <!-- LEFT: MIXER -->
+        <div class="mixer">
+          <div class="section-title">
+            <span>İşlem Kontrolleri</span>
+            <span style="color:#5f6a70">%</span>
+          </div>
+          <div class="strips">
+            <div class="strip voice">
+              <div class="strip-name">Gürültü</div>
+              <div class="readout" id="noiseReadout">80<span>%</span></div>
+              <div class="fader-area">
+                <div class="fader-scale">
+                  <span class="t" style="top:0%">100</span><span class="l" style="top:0%"></span>
+                  <span class="t" style="top:25%">75</span><span class="l" style="top:25%"></span>
+                  <span class="t" style="top:50%">50</span><span class="l zero" style="top:50%"></span>
+                  <span class="t" style="top:75%">25</span><span class="l" style="top:75%"></span>
+                  <span class="t" style="top:100%">0</span><span class="l" style="top:100%"></span>
+                </div>
+                <div class="fader-slot">
+                  <div class="fader-track"><div class="fader-fill" id="noiseFill"></div></div>
+                  <input class="v" id="noise" type="range" min="0" max="100" value="80">
+                </div>
+              </div>
+              <div class="strip-buttons">
+                <button class="sbtn" id="noiseBypass" title="Kapalı">B</button>
+                <button class="sbtn active-s" id="noiseFull" title="Tam">100</button>
+              </div>
+              <div class="strip-meta">Gürültü azaltma</div>
+            </div>
+
+            <div class="strip noise">
+              <div class="strip-name">Dip Kes</div>
+              <div class="readout" id="reverbReadout">80<span>Hz</span></div>
+              <div class="fader-area">
+                <div class="fader-scale">
+                  <span class="t" style="top:0%">200</span><span class="l" style="top:0%"></span>
+                  <span class="t" style="top:25%">150</span><span class="l" style="top:25%"></span>
+                  <span class="t" style="top:50%">100</span><span class="l zero" style="top:50%"></span>
+                  <span class="t" style="top:75%">50</span><span class="l" style="top:75%"></span>
+                  <span class="t" style="top:100%">0</span><span class="l" style="top:100%"></span>
+                </div>
+                <div class="fader-slot">
+                  <div class="fader-track"><div class="fader-fill" id="reverbFill"></div></div>
+                  <input class="v" id="reverb" type="range" min="0" max="200" value="80" step="5">
+                </div>
+              </div>
+              <div class="strip-buttons">
+                <button class="sbtn" id="reverbBypass" title="Kapalı">B</button>
+                <button class="sbtn" id="reverbFull" title="Varsayılan 80 Hz">80</button>
+              </div>
+              <div class="strip-meta">Uğultu / dip gürültü kesimi</div>
+            </div>
+
+            <div class="strip air">
+              <div class="strip-name">Ses</div>
+              <div class="readout" id="voiceReadout">100<span>%</span></div>
+              <div class="fader-area">
+                <div class="fader-scale">
+                  <span class="t" style="top:0%">120</span><span class="l" style="top:0%"></span>
+                  <span class="t" style="top:25%">100</span><span class="l zero" style="top:25%"></span>
+                  <span class="t" style="top:50%">75</span><span class="l" style="top:50%"></span>
+                  <span class="t" style="top:75%">40</span><span class="l" style="top:75%"></span>
+                  <span class="t" style="top:100%">0</span><span class="l" style="top:100%"></span>
+                </div>
+                <div class="fader-slot">
+                  <div class="fader-track"><div class="fader-fill" id="voiceFill"></div></div>
+                  <input class="v" id="voice" type="range" min="0" max="120" value="100">
+                </div>
+              </div>
+              <div class="strip-buttons">
+                <button class="sbtn" id="voiceMute" title="Sessiz">M</button>
+                <button class="sbtn active-s" id="voiceUnity" title="0 dB / 100%">0dB</button>
+              </div>
+              <div class="strip-meta">Çıkış seviyesi</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CENTER: DISPLAY -->
+        <div class="display-wrap">
+          <div class="display-top">
+            <div class="display-tabs">
+              <button class="tab voice" data-tab="input" data-i18n="tabInput">Giriş Sinyali</button>
+              <button class="tab noise active" data-tab="output" data-i18n="tabOutput">Temiz Çıkış</button>
+              <button class="tab air" data-tab="info" data-i18n="tabInfo">Ayar Özeti</button>
+            </div>
+            <div class="preset preset-active" id="presetBox" title="Hazır ayar seçin">
+              <span class="label">Preset</span>
+              <div class="custom-select" id="presetCustom">
+                <button type="button" class="preset-btn" id="presetBtn" title="Hazır ayar seçin"><span class="tier-dot" id="presetBtnDot" style="background:#f0a35a"></span><span id="presetBtnText">Podcast</span><span class="preset-caret">▾</span></button>
+                <div class="preset-popup hidden" id="presetPopup"></div>
+              </div>
+              <select id="presetSelect" class="preset-select" style="display:none;" aria-hidden="true"></select>
+              <button class="icon-btn preset-nav" id="presetPrev" title="Önceki preset">‹</button>
+              <button class="icon-btn preset-nav" id="presetNext" title="Sonraki preset">›</button>
+            </div>
+          </div>
+          <div class="transport">
+            <label class="dropzone" id="dropZone" tabindex="0">
+              <input id="file" type="file" accept="audio/*,video/*,.wav,.mp3,.m4a,.ogg,.flac,.aac,.mp4">
+              <div class="dropzone-icon" aria-hidden="true">⇧</div>
+              <div class="dropzone-text">
+                <div class="dropzone-title" data-i18n="dropTitle">Ses dosyasını sürükleyip bırakın veya tıklayın</div>
+                <div class="dropzone-sub" id="fileName">Dosya seçilmedi</div>
+              </div>
+            </label>
+            <div class="norm-stack">
+              <div class="display-meta" id="displayMeta" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Henüz dosya seçilmedi</div>
+              <div class="upload-options">
+              <label class="inline-check"><input type="checkbox" id="normalize" checked=""> Norm</label>
+              <label class="fmt-inline" id="loudnormWrap"><input class="vol-bar" id="loudnormDb" type="range" min="-20" max="-12" step="0.5" value="-16" title="Normalize hedefi: -20 dB daha sessiz, -12 dB daha yüksek ses. Varsayılan -16 dB." aria-label="Normalize hedef ses seviyesi (dB)"> <span class="player-time" id="loudnormVal">-16 dB</span></label>
+              <select id="format" class="small-select" style="display:none;" aria-hidden="true">
+                <option value="wav" selected="">WAV (16-bit PCM)</option>
+                <option value="mp3">MP3 (192 kbps)</option>
+              </select>
+              </div>
+            </div>
+          </div>
+          <div style="display:none" aria-hidden="true">
+            <input id="eq1" type="range" min="-12" max="12" step="1" value="0">
+            <input id="eq2" type="range" min="-12" max="12" step="1" value="0">
+            <input id="eq3" type="range" min="-12" max="12" step="1" value="0">
+            <input id="eq4" type="range" min="-12" max="12" step="1" value="0">
+            <input id="eq5" type="range" min="-12" max="12" step="1" value="0">
+          </div>
+          <div class="screen">
+            <div class="screen-grid"></div>
+            <canvas id="waveCanvas" width="520" height="358"></canvas>
+            <div class="screen-labels">
+              <span id="screenLeft">CLEAN OUTPUT</span>
+              <span id="screenRight">PAUSED</span>
+            </div>
+            <div class="screen-readout" id="screenReadout">MIX 85%<br>HP 80 Hz<br>LP Off</div>
+            <div class="screen-hz">
+              <span>0:00</span><span id="timeMid">0:07</span><span id="timeEnd">0:15</span>
+            </div>
+            <div class="range-info" id="rangeInfo">Aralık seçmek için Shift + sürükle · Zaman kodu üstte</div>
+            <div class="screen-empty" id="screenEmpty" style="display: none;">
+              <div class="big"><svg class="empty-upload-icon" width="54" height="54" viewBox="0 0 48 48" fill="none" stroke="#7fd3a6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 34V10"/><path d="M14 20l10-10 10 10"/><path d="M8 34v4a4 4 0 004 4h24a4 4 0 004-4v-4"/></svg></div>
+              <div class="small" data-i18n="emptySmall">Bir ses dosyası seçin. Giriş dalga formu burada görünecek, işlem sonrası temiz çıkışı karşılaştırabilirsiniz.</div>
+            </div>
+          </div>
+
+          <div class="player-bar">
+            <button class="play-btn" id="playBtn" type="button" title="Oynat / Duraklat" aria-label="Oynat veya duraklat"><svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><path d="M1.5 1 L10 6 L1.5 11 Z" fill="currentColor"/></svg></button>
+            <span class="player-time" id="curTime">0:00</span>
+            <input class="seek-bar" id="seekBar" type="range" min="0" max="1000" value="0" aria-label="Dinleme konumu">
+            <span class="player-time" id="durTime">0:00</span>
+            <span class="player-label" data-i18n="volLabel">Ses</span>
+            <input class="vol-bar" id="volBar" type="range" min="0" max="100" value="100" aria-label="Ses seviyesi">
+            <button class="sbtn loop-btn" id="loopBtn" type="button" title="Döngü (loop) aç/kapat" aria-label="Döngüyü aç veya kapat">Loop</button>
+            <audio id="player" preload="metadata"></audio>
+          </div>
+
+          <div class="curve-legend">
+            <div class="leg"><span class="sw"></span>Giriş / orijinal</div>
+            <div class="leg"><span class="sw n"></span>Temizlenmiş çıkış</div>
+            <div class="leg"><span class="sw a"></span>Filtre sınırı</div>
+            <div class="leg"><span class="sw g"></span>Yerel işlem (dosya yüklenmez)</div>
+          </div>
+
+        </div>
+
+        <!-- RIGHT: SETTINGS -->
+        <div class="side">
+          <div class="panel-box" id="engineSettings" style="display:none;">
+            <h3>Motor Ayarları</h3>
+            <div id="dfSettings" style="display: block;">
+              <div class="toggle-row">
+                <label><input type="checkbox" id="dfPostFilter"> Post-filter (daha agresif)</label>
+              </div>
+              <div class="toggle-row" style="display:block;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:8px;"><span>Atten limit (dB)</span><span id="dfAttenVal" style="color:var(--muted);">100</span></div>
+                <input id="dfAtten" type="range" min="0" max="100" value="100" style="width:100%;">
+              </div>
+              <div class="toggle-row" style="display:block; border-bottom:0;">
+                <div style="display:flex; justify-content:space-between; margin-bottom:8px;"><span>Post-filter beta</span><span id="dfBetaVal" style="color:var(--muted);">0.05</span></div>
+                <input id="dfBeta" type="range" min="0" max="10" value="2" style="width:100%;">
+              </div>
+            </div>
+            <div id="noExtraSettings" style="font-size: 12px; color: var(--muted); line-height: 1.5; display: none;">Bu motor için ekstra ayar yok. Mix/Low Cut/High Cut kullanılır.</div>
+          </div>
+
+          <button class="process-btn" id="runBtn" data-i18n="runBtn">Sesi Temizle</button>
+          <a id="download" class="download-btn" href="#" download="temiz.wav" data-i18n="saveBtn">Kaydet</a>
+
+          <div class="status ok" id="status" data-i18n="statusInit">Hazır. Çıktıyı dinleyebilir veya indirebilirsiniz.</div>
+          <div class="meter" aria-hidden="true"><div id="meterFill" style="width: 0%;"></div></div>
+        </div>
+      </div>
+
+      <div class="footnote">
+        <span>Created by Gurkanerol · MIT Lisansı · © 2026</span>
+        <span data-i18n="footerHint">Waveform'a tıkla/sürükle: dinleme konumu · Space: oynat/duraklat</span>
+      </div>
+    </div>
+  </div>
+
+  
+  <script>
+
+    const $ = (id) => document.getElementById(id);
+    const fileEl = $('file');
+    const noiseEl = $('noise');
+    const reverbEl = $('reverb');
+    const voiceEl = $('voice');
+    const presetSelect = $('presetSelect');
+    const statusEl = $('status');
+    const runBtn = $('runBtn');
+    const dl = $('download');
+    const player = $('player');
+    const canvas = $('waveCanvas');
+    const ctx = canvas.getContext('2d');
+    const meterFill = $('meterFill');
+    const screenReadout = $('screenReadout');
+    const screenEmpty = $('screenEmpty');
+    const fileNameEl = $('fileName');
+    const timeEndEl = $('timeEnd');
+    const timeMidEl = $('timeMid');
+
+    let busy = false;
+    let inputBuffer = null;
+    let outputBuffer = null;
+    let inputObjectUrl = null;
+    let outputObjectUrl = null;
+    let activeTab = 'input'; // input | output | info
+    let currentSource = 'input';
+
+    let rangeSel = null;
+
+    function fmtRangeT(s) {
+      const m = Math.floor(s / 60), sec = (s % 60).toFixed(1).padStart(4, '0');
+      return m + ':' + sec;
+    }
+
+    function updateRangeInfo() {
+      const el = document.getElementById('rangeInfo');
+      if (!el) return;
+      if (rangeSel && rangeSel.b > rangeSel.a) {
+        el.textContent = LANG === 'en'
+          ? 'Range: ' + fmtRangeT(rangeSel.a) + ' – ' + fmtRangeT(rangeSel.b) + ' (' + (rangeSel.b - rangeSel.a).toFixed(1) + ' s) · muted in cleanup'
+          : 'Aralık: ' + fmtRangeT(rangeSel.a) + ' – ' + fmtRangeT(rangeSel.b) + ' (' + (rangeSel.b - rangeSel.a).toFixed(1) + ' sn) · temizlikte sessiz';
+        el.classList.add('has-range');
+      } else {
+        el.textContent = LANG === 'en' ? 'Shift + drag to select a range · Timecode above' : 'Aralık seçmek için Shift + sürükle · Zaman kodu üstte';
+        el.classList.remove('has-range');
+      }
+    }
+
+    window.__getRangeSel = () => rangeSel;
+
+    function drawTimeRuler() {
+      const { w, h } = ensureCanvasSize();
+      const d = activeDuration();
+      if (!d || !isFinite(d) || d <= 0) return;
+      const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120];
+      let step = steps[steps.length - 1];
+      for (const s of steps) { if (d / s <= 12) { step = s; break; } }
+      ctx.save();
+      ctx.font = '9px Consolas, monospace';
+      ctx.textAlign = 'center';
+      for (let t = 0; t <= d + 0.001; t += step) {
+        const x = (t / d) * w;
+        ctx.strokeStyle = 'rgba(255,255,255,.06)';
+        ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke();
+        ctx.fillStyle = '#77828a';
+        ctx.fillText(fmtTime(t), x, 24);
+      }
+      ctx.restore();
+    }
+
+    function drawRangeSel() {
+      if (!rangeSel) return;
+      const { w, h } = ensureCanvasSize();
+      const d = activeDuration();
+      if (!d || !isFinite(d) || d <= 0) return;
+      const x1 = (rangeSel.a / d) * w, x2 = (rangeSel.b / d) * w;
+      ctx.save();
+      ctx.fillStyle = 'rgba(240,163,90,.14)';
+      ctx.fillRect(x1, 0, x2 - x1, h);
+      ctx.strokeStyle = 'rgba(240,163,90,.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x1, 0); ctx.lineTo(x1, h); ctx.moveTo(x2, 0); ctx.lineTo(x2, h); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Waveform içi ekolayzer eğrisi (5 bant, sürüklenebilir noktalar)
+    const EQ_BANDS = [60, 250, 1000, 4000, 12000];
+    const EQ_COLORS = ['#7eb6e6', '#7fd3a6', '#d8c46a', '#f0a35a', '#e07a6a'];
+    let eqPointPos = [];
+
+        const PRESETS = [
+      { id:'df_balanced', name:'Hafif Doğal', nameEn:'Light & Natural', engine:'deepfilternet', noise:100, highpass:80, voice:100, normalize:true, format:'wav', df_postfilter:true, df_atten:20, df_beta:0.02, note:'atten 20 dB + post-filter: dengeli ve doğal temizlik, artefakt riski düşük.' },
+      { id:'df_voice_clean', name:'Podcast', nameEn:'Podcast', engine:'deepfilternet', noise:100, highpass:80, voice:100, normalize:true, format:'wav', df_postfilter:true, df_atten:100, df_beta:0.02, note:'Örnek sesi baz alır: tam güç + post-filter + 80 Hz dip kes + normalize. Duraklamalar neredeyse sessiz.' },
+      { id:'df_max', name:'Derin Temizlik', nameEn:'Deep Clean', engine:'deepfilternet', noise:100, highpass:100, voice:100, normalize:true, format:'wav', df_postfilter:true, df_atten:100, df_beta:0.05, note:'atten sınırsız + en güçlü post-filter: çok gürültülü kayıtlar için, hafif boğuklaşma riski.' },
+      { id:'resemble_max', name:'Yankıdan Arındırma', nameEn:'Echo-Free', engine:'resemble', noise:85, highpass:80, voice:100, normalize:true, format:'wav', resemble_lambd:0.9, resemble_tau:0.05, resemble_nfe:64, gateDb:-50, gateRatio:3, df_postfilter:false, df_atten:100, df_beta:0.02, note:'λ 0.9 + tau 0.05 + nfe 64 + %15 dry harman + yumuşak kapı: güçlü üretken dereverb; telaffuz bozulması riski en yüksek.' },
+      { id:'resemble_clean', name:'Genel İyileştirme', nameEn:'General Enhancement', engine:'resemble', noise:65, highpass:80, voice:100, normalize:true, format:'wav', resemble_lambd:0.4, resemble_tau:0.05, resemble_nfe:64, gateDb:-50, gateRatio:3, df_postfilter:false, df_atten:100, df_beta:0.02, note:'λ 0.4 + tau 0.05 + nfe 64 + %35 dry harman + yumuşak kapı: en az telaffuz bozulmasıyla iyileştirme.' },
+      { id:'resemble_safe', name:'Söz Korumalı', nameEn:'Word-Safe', engine:'resemble', noise:100, highpass:80, voice:100, normalize:true, format:'wav', resemble_lambd:0.5, resemble_denoise_only:true, gateDb:-45, gateRatio:6, df_postfilter:false, df_atten:100, df_beta:0.02, note:'Üretken sentez kapalı; saf denoiser + duraklama gürültü kapısı. Kelimeler korunur, ara sesler bastırılır.' },
+      { id:'dpdf_lossless', name:'Hafif ve Net', nameEn:'Light & Clear', engine:'dpdfnet', noise:100, highpass:60, voice:100, normalize:true, format:'wav', dpdf_atten:12, df_postfilter:false, df_atten:100, df_beta:0.02, note:'atten 12 dB tavanı: söz sadakati en yüksek, doğal temizlik.' },
+      { id:'dpdf_balanced', name:'Net Dengeli', nameEn:'Balanced & Clear', engine:'dpdfnet', noise:100, highpass:80, voice:100, normalize:true, format:'wav', dpdf_atten:20, df_postfilter:false, df_atten:100, df_beta:0.02, note:'atten 20 dB: dengeli gürültü azaltma, konuşma bütünlüğü korunur.' },
+      { id:'dpdf_max', name:'Saf ve Net', nameEn:'Pure & Clear', engine:'dpdfnet', noise:100, highpass:80, voice:100, normalize:true, format:'wav', dpdf_atten:-1, df_postfilter:false, df_atten:100, df_beta:0.02, note:'atten sınırsız: duraklamalar neredeyse sessiz, söz sadakati yine yüksek. En saf ve net sonuç.' }
+    ];
+
+    const TIER_COLORS = { df_balanced: '#7fd3a6', resemble_safe: '#bf5af2', resemble_max: '#7fd3a6', dpdf_lossless: '#7fd3a6', resemble_clean: '#d8c46a', dpdf_balanced: '#d8c46a', df_voice_clean: '#f0a35a' };
+
+    // --- Dil (TR/EN) ---
+    let LANG = 'tr';
+    try { LANG = localStorage.getItem('seslang') || 'tr'; } catch (e) {}
+    const I18N = {
+      tr: {
+        tabInput: 'Giriş Sinyali', tabOutput: 'Temiz Çıkış', tabInfo: 'Ayar Özeti',
+        dropTitle: 'Ses dosyasını sürükleyip bırakın veya tıklayın',
+        emptySmall: 'Bir ses dosyası seçin. Giriş dalga formu burada görünecek, işlem sonrası temiz çıkışı karşılaştırabilirsiniz.',
+        volLabel: 'Ses', runBtn: 'Sesi Temizle', saveBtn: 'Kaydet',
+        statusInit: 'Hazır. Çıktıyı dinleyebilir veya indirebilirsiniz.',
+        footerHint: "Waveform'a tıkla/sürükle: dinleme konumu · Space: oynat/duraklat",
+        logoSub: 'Gürültü azaltma aracı',
+      },
+      en: {
+        tabInput: 'Input Signal', tabOutput: 'Clean Output', tabInfo: 'Settings Summary',
+        dropTitle: 'Drag & drop an audio file or click',
+        emptySmall: 'Select an audio file. The input waveform will appear here; compare the clean output after processing.',
+        volLabel: 'Volume', runBtn: 'Clean Audio', saveBtn: 'Save',
+        statusInit: 'Ready. You can listen to or download the output.',
+        footerHint: 'Click/drag waveform to seek · Space play/pause',
+        logoSub: 'Noise reduction tool',
+      }
+    };
+
+    const TITLES = {
+      btnReset: { tr: 'Ayarları sıfırla', en: 'Reset settings' },
+      playBtn: { tr: 'Oynat / Duraklat', en: 'Play / Pause' },
+      loopBtn: { tr: 'Döngü (loop) aç/kapat', en: 'Toggle loop' },
+      presetBtn: { tr: 'Hazır ayar seçin', en: 'Select a preset' },
+      presetPrev: { tr: 'Önceki preset', en: 'Previous preset' },
+      presetNext: { tr: 'Sonraki preset', en: 'Next preset' },
+      loudnormDb: { tr: 'Normalize hedefi: -20 dB daha sessiz, -12 dB daha yüksek ses. Varsayılan -16 dB.', en: 'Normalize target: -20 dB quieter, -12 dB louder. Default -16 dB.' },
+    };
+
+    function presetName(p) {
+      return (LANG === 'en' && p && p.nameEn) ? p.nameEn : (p ? p.name : '');
+    }
+
+    function applyLang(lang) {
+      LANG = lang;
+      try { localStorage.setItem('seslang', lang); } catch (e) {}
+      document.documentElement.lang = lang;
+      document.title = 'Dialogue Clean';
+      const dict = I18N[lang] || I18N.tr;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.dataset.i18n;
+        if (dict[k] != null) el.textContent = dict[k];
+      });
+      const lb = document.getElementById('langBtn');
+      if (lb) lb.textContent = lang === 'en' ? 'TR' : 'EN';
+      for (const [id, dict] of Object.entries(TITLES)) {
+        const el = document.getElementById(id);
+        if (el && dict[lang]) el.title = dict[lang];
+      }
+      const pb = document.getElementById('presetBox');
+      if (pb) pb.title = lang === 'en' ? 'Select a preset' : 'Hazır ayar seçin';
+      populatePresets();
+      const cur = PRESETS.find(p => p.id === presetSelect.value);
+      if (cur) syncPresetBtn(cur);
+      updateRangeInfo();
+      syncFadersUI();
+      draw();
+    }
+
+    function fmtTime(sec) {
+      if (!isFinite(sec) || sec < 0) return '0:00';
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return m + ':' + String(s).padStart(2, '0');
+    }
+
+    function setStatus(msg, kind) {
+      statusEl.textContent = msg;
+      statusEl.className = 'status' + (kind ? ' ' + kind : '');
+    }
+
+    let currentEngine = 'deepfilternet';
+
+    function getEngine() {
+      return currentEngine;
+    }
+
+    function setEngine(engine) {
+      if (['deepfilternet', 'resemble', 'dpdfnet'].includes(engine)) currentEngine = engine;
+      updateEngineUI();
+    }
+
+    function engineLabel(v) {
+      if (v === 'deepfilternet') return 'DeepFilterNet • native CLI';
+      if (v === 'resemble') return 'Resemble Enhance • 44.1 kHz';
+      if (v === 'dpdfnet') return 'DPDFNet • ONNX 48 kHz';
+      return 'DeepFilterNet • native CLI';
+    }
+
+    function updateEngineUI() {
+      const v = getEngine();
+      $('dfSettings').style.display = v === 'deepfilternet' ? 'block' : 'none';
+      $('noExtraSettings').style.display = v === 'deepfilternet' ? 'none' : 'block';
+      draw();
+    }
+
+    function updateReadouts() {
+      syncFadersUI();
+      draw();
+    }
+
+    function populatePresets() {
+      if (!presetSelect) return;
+      const prevVal = presetSelect.value;
+      presetSelect.innerHTML = PRESETS.map(p => '<option value="' + p.id + '">' + presetName(p) + '</option>').join('');
+      if (prevVal && PRESETS.some(p => p.id === prevVal)) presetSelect.value = prevVal;
+      const popup = document.getElementById('presetPopup');
+      const btn = document.getElementById('presetBtn');
+      if (!popup) return;
+      popup.innerHTML = '';
+      const legend = document.createElement('div');
+      legend.className = 'tier-legend';
+      legend.innerHTML = LANG === 'en'
+        ? '<span><i style="background:#7fd3a6"></i>Light</span><span><i style="background:#d8c46a"></i>Medium</span><span><i style="background:#bf5af2"></i>Full</span>'
+        : '<span><i style="background:#7fd3a6"></i>Hafif</span><span><i style="background:#d8c46a"></i>Orta</span><span><i style="background:#bf5af2"></i>Tam</span>';
+      popup.appendChild(legend);
+      for (const p of PRESETS) {
+        const item = document.createElement('div');
+        item.className = 'preset-opt';
+        item.dataset.id = p.id;
+        const dot = document.createElement('span');
+        dot.className = 'tier-dot';
+        dot.style.background = TIER_COLORS[p.id] || '#bf5af2';
+        item.appendChild(dot);
+        item.appendChild(document.createTextNode(presetName(p)));
+        item.addEventListener('click', () => {
+          presetSelect.value = p.id;
+          presetSelect.dispatchEvent(new Event('change', { bubbles: true }));
+          popup.classList.add('hidden');
+        });
+        popup.appendChild(item);
+      }
+      if (btn && !btn.dataset.bound) {
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', (e) => { e.stopPropagation(); popup.classList.toggle('hidden'); });
+      }
+      if (!popup.dataset.docBound) {
+        popup.dataset.docBound = '1';
+        document.addEventListener('click', (e) => {
+          const wrap = document.getElementById('presetCustom');
+          if (wrap && !wrap.contains(e.target)) popup.classList.add('hidden');
+        });
+      }
+    }
+
+    function syncPresetBtn(p) {
+      const t = document.getElementById('presetBtnText');
+      if (t && p) t.textContent = presetName(p);
+      const d = document.getElementById('presetBtnDot');
+      if (d && p) d.style.background = TIER_COLORS[p.id] || '#bf5af2';
+      document.querySelectorAll('.preset-opt').forEach(el => {
+        el.classList.toggle('selected', !!p && el.dataset.id === p.id);
+      });
+    }
+
+    function setFill(fillId, pct) {
+      const el = document.getElementById(fillId);
+      if (!el) return;
+      const v = Math.max(0, Math.min(100, Number(pct) || 0));
+      el.style.height = v + '%';
+      el.style.setProperty('height', v + '%', 'important');
+    }
+
+    function syncFadersUI() {
+      const noise = Math.max(0, Math.min(100, Number(noiseEl.value) || 0));   // %
+      const dip = Math.max(0, Math.min(200, Number(reverbEl.value) || 0));     // Hz (Dip Kes)
+      const voice = Math.max(0, Math.min(120, Number(voiceEl.value) || 0));    // %
+      setFill('noiseFill', noise);
+      setFill('reverbFill', (dip / 200) * 100);
+      setFill('voiceFill', Math.min(100, (voice / 120) * 100));
+
+      const nr = document.getElementById('noiseReadout');
+      const rr = document.getElementById('reverbReadout');
+      const vr = document.getElementById('voiceReadout');
+      if (nr) nr.innerHTML = noise + '<span>%</span>';
+      if (rr) rr.innerHTML = dip > 0 ? (dip + '<span>Hz</span>') : 'Kapalı';
+      if (vr) vr.innerHTML = voice + '<span>%</span>';
+
+      screenReadout.innerHTML = LANG === 'en'
+        ? 'NOISE ' + noise + '%<br>LOW CUT ' + (dip > 0 ? dip + ' Hz' : 'Off') + '<br>VOLUME ' + voice + '%'
+        : 'GÜRÜLTÜ ' + noise + '%<br>DİP KES ' + (dip > 0 ? dip + ' Hz' : 'Kapalı') + '<br>SES ' + voice + '%';
+      $('noiseBypass').classList.toggle('active-m', noise === 0);
+      $('noiseFull').classList.toggle('active-s', noise === 100);
+      $('reverbBypass').classList.toggle('active-m', dip === 0);
+      $('reverbFull').classList.toggle('active-s', dip === 80);
+      $('voiceMute').classList.toggle('active-m', voice === 0);
+      $('voiceUnity').classList.toggle('active-s', voice === 100);
+    }
+
+    function applyPresetValues(p) {
+      const n = Math.max(0, Math.min(100, Number(p.noise) || 0));
+      const d = Math.max(0, Math.min(200, Number(p.highpass ?? p.dip ?? p.reverb ?? 0) || 0));
+      const v = Math.max(0, Math.min(120, Number(p.voice) || 0));
+      noiseEl.value = String(n);
+      reverbEl.value = String(d);
+      voiceEl.value = String(v);
+      // force colored fill bars directly
+      setFill('noiseFill', n);
+      setFill('reverbFill', (d / 200) * 100);
+      setFill('voiceFill', Math.min(100, (v / 120) * 100));
+      syncFadersUI();
+      return { n, d, v };
+    }
+
+    function applyPreset(id) {
+      const p = PRESETS.find(x => x.id === id) || PRESETS[0];
+      if (presetSelect) presetSelect.value = p.id;
+      document.getElementById('presetBox')?.classList.add('preset-active');
+      syncPresetBtn(p);
+
+      $('normalize').checked = !!p.normalize;
+      $('format').value = p.format || 'wav';
+      $('dfPostFilter').checked = !!p.df_postfilter;
+      $('dfAtten').value = String(p.df_atten ?? 100);
+      $('dfBeta').value = String(Math.round((p.df_beta ?? 0.02) * 100));
+      $('dfAttenVal').textContent = $('dfAtten').value;
+      $('dfBetaVal').textContent = (Number($('dfBeta').value) / 100).toFixed(2);
+      setEngine(p.engine || 'deepfilternet');
+
+      const vals = applyPresetValues(p);
+      draw();
+
+      // native thumb sync
+      [noiseEl, reverbEl, voiceEl].forEach(el => {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      applyPresetValues(p);
+      draw();
+
+      // delayed passes (after layout/paint)
+      requestAnimationFrame(() => { applyPresetValues(p); draw(); });
+      setTimeout(() => { applyPresetValues(p); draw(); }, 0);
+      setTimeout(() => { applyPresetValues(p); draw(); }, 80);
+
+      setStatus((LANG === 'en' ? 'Preset applied: ' : 'Preset uygulandı: ') + presetName(p) + (p.note ? ' — ' + p.note : ''), 'good');
+    }
+
+    function setActiveTab(tabName) {
+      activeTab = tabName;
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tabName));
+      const wasPlaying = !player.paused;
+      if (tabName === 'output' && outputObjectUrl) {
+        setSource('output', outputObjectUrl, { keepTime: true, autoplay: wasPlaying });
+      } else if (tabName === 'input' && inputObjectUrl) {
+        setSource('input', inputObjectUrl, { keepTime: true, autoplay: wasPlaying });
+      }
+      draw();
+    }
+
+    function ensureCanvasSize() {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(300, Math.floor(rect.width * dpr));
+      const h = Math.max(180, Math.floor(rect.height * dpr));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { w: rect.width, h: rect.height };
+    }
+
+    function drawWave(buffer, color, alpha, fill) {
+      if (!buffer) return;
+      const { w, h } = ensureCanvasSize();
+      const data = buffer.getChannelData(0);
+      const step = Math.max(1, Math.floor(data.length / w));
+      const mid = h / 2;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x < w; x++) {
+        const start = x * step;
+        let min = 1, max = -1;
+        for (let i = 0; i < step && (start + i) < data.length; i++) {
+          const v = data[start + i];
+          if (v < min) min = v;
+          if (v > max) max = v;
+        }
+        const y1 = mid + min * mid * 0.88;
+        const y2 = mid + max * mid * 0.88;
+        ctx.moveTo(x, y1);
+        ctx.lineTo(x, y2);
+      }
+      ctx.stroke();
+      if (fill) {
+        ctx.globalAlpha = alpha * 0.18;
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, w, h);
+      }
+      ctx.restore();
+    }
+
+    function drawFilterLines() {
+      const { w, h } = ensureCanvasSize();
+      const noise = Number(noiseEl.value);
+      const reverb = Number(reverbEl.value);
+      ctx.save();
+      const noiseH = (noise / 100) * (h * 0.35);
+      ctx.fillStyle = 'rgba(240,163,90,0.07)';
+      ctx.fillRect(0, h - noiseH, w, noiseH);
+      const revW = (reverb / 100) * (w * 0.20);
+      ctx.fillStyle = 'rgba(126,182,230,0.06)';
+      ctx.fillRect(w - revW, 0, revW, h);
+      ctx.strokeStyle = 'rgba(126,182,230,0.45)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5,5]);
+      if (reverb > 0) {
+        const x = w - revW;
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    function drawPlayhead() {
+      const { w, h } = ensureCanvasSize();
+      const d = activeDuration();
+      if (!d || !isFinite(d)) return;
+      const x = (Math.max(0, Math.min(d, player.currentTime || 0)) / d) * w;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(216,196,106,.9)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke();
+      // Çizginin üstünde küçük üçgen işaretçi (kenarlarda taşmaz)
+      const tx = Math.max(6, Math.min(w - 6, x));
+      ctx.beginPath();
+      ctx.moveTo(tx - 6, 0); ctx.lineTo(tx + 6, 0); ctx.lineTo(tx, 10); ctx.closePath();
+      ctx.fillStyle = '#d8c46a';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,.45)';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawInfo() {
+      const { w, h } = ensureCanvasSize();
+      ctx.save();
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#9fb0a8';
+      ctx.font = '13px Cascadia Mono, Consolas, monospace';
+      const L = LANG === 'en';
+      const lines = [
+        (L ? 'ENGINE   : ' : 'MOTOR    : ') + engineLabel(getEngine()),
+        (L ? 'NOISE    : ' : 'GÜRÜLTÜ  : ') + noiseEl.value + '%',
+        (L ? 'LOW CUT  : ' : 'ODA      : ') + reverbEl.value + '%',
+        (L ? 'VOLUME   : ' : 'SES      : ') + voiceEl.value + '%',
+        'NORMALIZE: ' + ($('normalize').checked ? (L ? 'On (loudnorm) ' : 'Açık (loudnorm) ') + ($('loudnormDb') ? $('loudnormDb').value : '-16') + ' dB' : (L ? 'Off' : 'Kapalı')),
+        'FORMAT   : ' + $('format').value.toUpperCase(),
+        (L ? 'FILE     : ' : 'DOSYA    : ') + (fileEl.files && fileEl.files[0] ? fileEl.files[0].name : '-'),
+      ];
+      lines.forEach((line, i) => ctx.fillText(line, 24, 42 + i * 28));
+      ctx.restore();
+    }
+
+    function eqX(f, w) {
+      const lo = Math.log10(40), hi = Math.log10(18000);
+      return ((Math.log10(f) - lo) / (hi - lo)) * w;
+    }
+
+    function drawEQ() {
+      const { w, h } = ensureCanvasSize();
+      const mid = h / 2, amp = h * 0.35;
+      const pts = EQ_BANDS.map(function (f, i) {
+        const el = document.getElementById('eq' + (i + 1));
+        const g = Number(el ? el.value : 0) || 0;
+        return { x: eqX(f, w), y: mid - (g / 12) * amp, g: g, i: i };
+      });
+      eqPointPos = pts;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, mid + 0.5); ctx.lineTo(w, mid + 0.5); ctx.stroke();
+      function pathTo() {
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 0; i < pts.length - 1; i++) {
+          const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+          const c1x = p1.x + (p2.x - p0.x) / 6, c1y = p1.y + (p2.y - p0.y) / 6;
+          const c2x = p2.x - (p3.x - p1.x) / 6, c2y = p2.y - (p3.y - p1.y) / 6;
+          ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2.x, p2.y);
+        }
+      }
+      pathTo();
+      ctx.lineTo(pts[pts.length - 1].x, mid); ctx.lineTo(pts[0].x, mid); ctx.closePath();
+      ctx.fillStyle = 'rgba(216,196,106,.08)';
+      ctx.fill();
+      for (let i = 0; i < pts.length - 1; i++) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(pts[i].x - 2, 0, (pts[i + 1].x - pts[i].x) + 4, h);
+        ctx.clip();
+        pathTo();
+        ctx.strokeStyle = EQ_COLORS[i];
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+      pts.forEach(function (p) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = EQ_COLORS[p.i];
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,.9)';
+        ctx.stroke();
+        ctx.fillStyle = EQ_COLORS[p.i];
+        ctx.font = '10px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(EQ_BANDS[p.i] >= 1000 ? (EQ_BANDS[p.i] / 1000) + 'k' : String(EQ_BANDS[p.i]), p.x, Math.min(h - 6, Math.max(14, p.y + 20)));
+      });
+      ctx.restore();
+    }
+
+    function draw() {
+      const { w, h } = ensureCanvasSize();
+      ctx.clearRect(0, 0, w, h);
+      const hasInput = !!inputBuffer;
+      const hasOutput = !!outputBuffer;
+      screenEmpty.style.display = hasInput ? 'none' : 'flex';
+      timeEndEl.textContent = fmtTime(activeDuration());
+      timeMidEl.textContent = fmtTime(activeDuration() / 2);
+
+      if (activeTab === 'info') { eqPointPos = []; drawInfo(); return; }
+
+      if (activeTab === 'output') {
+        if (hasOutput) {
+          drawWave(outputBuffer, '#7fd3a6', 0.95, true);
+          if (hasInput) drawWave(inputBuffer, '#8fa39a', 0.2, false);
+        } else if (hasInput) {
+          drawWave(inputBuffer, '#8fa39a', 0.45, false);
+        }
+      } else {
+        if (hasInput) drawWave(inputBuffer, '#7fd3a6', 0.9, true);
+        if (hasOutput) drawWave(outputBuffer, '#f0a35a', 0.18, false);
+      }
+      drawFilterLines();
+      drawEQ();
+      drawTimeRuler();
+      drawRangeSel();
+      drawPlayhead();
+      $('screenLeft').textContent = activeTab === 'output' ? 'CLEAN OUTPUT' : 'INPUT WAVEFORM';
+      $('screenRight').textContent = player.paused ? 'PAUSED' : 'PLAYING';
+    }
+
+    async function decodeFile(file) {
+      const ab = await file.arrayBuffer();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      const ac = new AC();
+      try { return await ac.decodeAudioData(ab.slice(0)); }
+      finally { ac.close().catch(()=>{}); }
+    }
+
+    function setSource(which, url, opts={}) {
+      const same = currentSource === which && player.src === url;
+      const keepTime = opts.keepTime ? (player.currentTime || 0) : 0;
+      currentSource = which;
+      if (!same) {
+        player.src = url;
+        player.load();
+      }
+      const applyTime = () => { if (keepTime > 0) { try { player.currentTime = keepTime; } catch {} } draw(); };
+      if (player.readyState >= 1) applyTime();
+      else player.addEventListener('loadedmetadata', applyTime, { once: true });
+      if (opts.autoplay) {
+        const playNow = () => player.play().catch(()=>{});
+        if (player.readyState >= 2) playNow();
+        else player.addEventListener('canplay', playNow, { once: true });
+      }
+    }
+
+    function activeDuration() {
+      const fromPlayer = Number(player.duration);
+      if (isFinite(fromPlayer) && fromPlayer > 0) return fromPlayer;
+      const d = (activeTab === 'output' && outputBuffer) ? outputBuffer.duration : (inputBuffer ? inputBuffer.duration : 0);
+      return isFinite(d) ? d : 0;
+    }
+
+    function seekTo(sec) {
+      if (!player.src) { setStatus('Önce bir dosya seçin veya işlem çalıştırın.', 'err'); return; }
+      const d = activeDuration();
+      if (!isFinite(d) || d <= 0) return;
+      const clamped = Math.max(0, Math.min(d, sec));
+      try { player.currentTime = clamped; } catch {}
+      draw();
+    }
+
+    function togglePlay() {
+      if (!player.src) { setStatus('Önce bir dosya seçin veya işlem çalıştırın.', 'err'); return; }
+      if (player.paused) {
+        if (rangeSel && rangeSel.b > rangeSel.a && (player.currentTime < rangeSel.a || player.currentTime >= rangeSel.b)) {
+          try { player.currentTime = rangeSel.a; } catch {}
+        }
+        player.play().catch(()=>{});
+      }
+      else player.pause();
+    }
+
+    const dropZone = $('dropZone');
+    ['dragenter','dragover'].forEach(ev => dropZone.addEventListener(ev, (e) => {
+      e.preventDefault(); e.stopPropagation(); dropZone.classList.add('drag');
+    }));
+    ['dragleave','drop'].forEach(ev => dropZone.addEventListener(ev, (e) => {
+      e.preventDefault(); e.stopPropagation(); dropZone.classList.remove('drag');
+    }));
+    dropZone.addEventListener('drop', (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      try {
+        const dt = new DataTransfer();
+        dt.items.add(files[0]);
+        fileEl.files = dt.files;
+      } catch (_) {
+        // fallback: assignment may fail in some browsers
+      }
+      fileEl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    dropZone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileEl.click(); }
+    });
+
+    fileEl.addEventListener('change', async () => {
+      const f = fileEl.files && fileEl.files[0];
+      if (!f) return;
+      if (inputObjectUrl) URL.revokeObjectURL(inputObjectUrl);
+      inputObjectUrl = URL.createObjectURL(f);
+      outputBuffer = null;
+      if (outputObjectUrl) { URL.revokeObjectURL(outputObjectUrl); outputObjectUrl = null; }
+      dl.style.display = 'none';
+      setActiveTab('input');
+      fileNameEl.textContent = f.name;
+      $('displayMeta').textContent = f.name + ' · ' + (f.size / 1024 / 1024).toFixed(2) + ' MB';
+      setStatus('Dosya okunuyor...');
+      try {
+        inputBuffer = await decodeFile(f);
+        setSource('input', inputObjectUrl, { keepTime: false, autoplay: false });
+        setStatus(LANG === 'en' ? 'File ready. Click the waveform to listen, then press "Clean Audio".' : 'Dosya hazır. Waveform üzerinde tıklayıp dinleyebilir, sonra "Sesi Temizle"ye basabilirsiniz.');
+      } catch (e) {
+        inputBuffer = null;
+        setSource('input', inputObjectUrl, { keepTime: false, autoplay: false });
+        setStatus((LANG === 'en' ? 'Waveform preview failed, but the file can still play. ' : 'Dalga formu önizlemesi oluşturulamadı ama dosya oynatılabilir. ') + (e && e.message ? e.message : ''), 'err');
+      }
+      draw();
+    });
+
+    [noiseEl, reverbEl, voiceEl].forEach(el => {
+      el.addEventListener('input', updateReadouts);
+      el.addEventListener('change', updateReadouts);
+      el.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const step = Number(el.step) || 1;
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const next = Math.min(Number(el.max), Math.max(Number(el.min), Number(el.value) + dir * step));
+        el.value = String(next);
+        updateReadouts();
+      }, { passive: false });
+    });
+
+    $('noiseBypass').addEventListener('click', () => { noiseEl.value = 0; updateReadouts(); });
+    $('noiseFull').addEventListener('click', () => { noiseEl.value = 100; updateReadouts(); });
+    $('reverbBypass').addEventListener('click', () => { reverbEl.value = 0; updateReadouts(); });
+    $('reverbFull').addEventListener('click', () => { reverbEl.value = 80; updateReadouts(); });
+    $('voiceMute').addEventListener('click', () => { voiceEl.value = 0; updateReadouts(); });
+    $('voiceUnity').addEventListener('click', () => { voiceEl.value = 100; updateReadouts(); });
+
+    populatePresets();
+    presetSelect.addEventListener('change', () => applyPreset(presetSelect.value));
+    $('presetPrev').addEventListener('click', () => {
+      const i = PRESETS.findIndex(p => p.id === presetSelect.value);
+      applyPreset(PRESETS[(i - 1 + PRESETS.length) % PRESETS.length].id);
+    });
+    $('presetNext').addEventListener('click', () => {
+      const i = PRESETS.findIndex(p => p.id === presetSelect.value);
+      applyPreset(PRESETS[(i + 1) % PRESETS.length].id);
+    });
+
+    $('btnReset').addEventListener('click', () => { applyPreset('df_voice_clean'); });
+
+    function setBusy(v) {
+      busy = v;
+      runBtn.disabled = v;
+      meterFill.style.width = v ? '65%' : '0%';
+      meterFill.style.animation = v ? 'none' : '';
+    }
+
+    async function runEnhance() {
+      const f = fileEl.files && fileEl.files[0];
+      if (!f) { setStatus(LANG === 'en' ? 'Please select an audio file.' : 'Lütfen bir ses dosyası seçin.', 'err'); return; }
+      if (busy) return;
+
+      const noise = Number(noiseEl.value);      // 0-100 (%)
+      const dipHz = Number(reverbEl.value);      // 0-200 (Hz) - dip/highpass
+      const voice = Number(voiceEl.value);       // 0-120 (%)
+      // mix: 0-1 (how much processed signal)
+      // Use a more aggressive curve so presets actually clean noise.
+      let mix = Math.max(0, Math.min(1, noise / 100));
+      // Resemble elle seçildiyse (preset'i Resemble değilse) üretken bozulmayı sınırlı tut
+      const curPreset = PRESETS.find(p => p.id === presetSelect.value);
+      if (getEngine() === 'resemble' && (!curPreset || curPreset.engine !== 'resemble')) mix = Math.min(mix, 0.85);
+      const highpass = Math.max(0, Math.min(200, Math.round(dipHz)));
+      // Lowpass only for very aggressive noise reduction to tame hiss
+      const lowpass = (curPreset && curPreset.lowpass != null) ? curPreset.lowpass : 0;
+      // DeepFilterNet tuning: stronger attenuation when noise slider is high.
+      const dfAtten = (curPreset && curPreset.engine === 'deepfilternet') ? (curPreset.df_atten ?? 100) : (noise >= 90 ? 100 : noise >= 70 ? 85 : noise >= 50 ? 70 : 55);
+      const dfBeta = (curPreset && curPreset.engine === 'deepfilternet') ? (curPreset.df_beta ?? 0.02) : (noise >= 90 ? 0.04 : noise >= 75 ? 0.02 : 0.01);
+
+      const params = new URLSearchParams({
+        engine: getEngine(),
+        mix: mix.toFixed(2),
+        highpass: String(highpass),
+        lowpass: String(lowpass),
+        normalize: $('normalize').checked ? '1' : '0',
+        loudnorm_i: ($('loudnormDb') ? $('loudnormDb').value : '-16'),
+        output_gain: (voice / 100).toFixed(2),
+        format: $('format').value,
+        df_postfilter: ((curPreset && curPreset.engine === 'deepfilternet') ? (curPreset.df_postfilter ? '1' : '0') : (noise >= 70 ? '1' : '0')),
+        df_atten: String(dfAtten),
+        df_beta: String(dfBeta.toFixed(2)),
+        resemble_lambd: String((PRESETS.find(p => p.id === presetSelect.value) || {}).resemble_lambd ?? 0.25),
+        resemble_denoise_only: ((PRESETS.find(p => p.id === presetSelect.value) || {}).resemble_denoise_only ? '1' : '0'),
+        resemble_nfe: String((PRESETS.find(p => p.id === presetSelect.value) || {}).resemble_nfe ?? 32),
+        resemble_tau: String((PRESETS.find(p => p.id === presetSelect.value) || {}).resemble_tau ?? 0.3),
+        dpdfnet_attn: String((curPreset && curPreset.engine === 'dpdfnet') ? (curPreset.dpdf_atten ?? -1) : (noise >= 90 ? -1 : noise >= 70 ? 12 : 6)),
+        gate: (curPreset && curPreset.gateDb) ? String(curPreset.gateDb) : '0',
+        gate_ratio: String((curPreset && curPreset.gateRatio) || 6),
+        eq_gains: ['eq1','eq2','eq3','eq4','eq5'].map(id => { const el = document.getElementById(id); return el ? el.value : '0'; }).join(','),
+      });
+
+      const eng = getEngine();
+      if (rangeSel && rangeSel.b > rangeSel.a) {
+        params.set('mute_a', rangeSel.a.toFixed(2));
+        params.set('mute_b', rangeSel.b.toFixed(2));
+      }
+
+      const msg = LANG === 'en'
+        ? (eng === 'deepfilternet' ? 'DeepFilterNet processing...'
+          : eng === 'resemble' ? 'Resemble Enhance processing... (GPU)'
+          : eng === 'dpdfnet' ? 'DPDFNet processing...'
+          : 'DeepFilterNet processing...')
+        : (eng === 'deepfilternet' ? 'DeepFilterNet işliyor...'
+          : eng === 'resemble' ? 'Resemble Enhance işliyor... (GPU)'
+          : eng === 'dpdfnet' ? 'DPDFNet işliyor...'
+          : 'DeepFilterNet işliyor...');
+      setBusy(true); setStatus(msg);
+      try {
+        const res = await fetch('/enhance?' + params.toString(), { method: 'POST', body: f, headers: { 'x-filename': encodeURIComponent(f.name) } });
+        if (!res.ok) {
+          const t = await res.text();
+          throw new Error(t || ('HTTP ' + res.status));
+        }
+        const blob = await res.blob();
+        if (outputObjectUrl) URL.revokeObjectURL(outputObjectUrl);
+        outputObjectUrl = URL.createObjectURL(blob);
+        const ext = params.get('format') === 'mp3' ? 'mp3' : 'wav';
+        const base = (f.name || 'audio').replace(/.[^.]+$/, '');
+        dl.href = outputObjectUrl;
+        dl.download = base + '.clean.' + ext;
+        dl.style.display = 'block';
+        dl.textContent = LANG === 'en' ? 'Save' : 'Kaydet';
+        try { outputBuffer = await decodeFile(new File([blob], 'out.' + ext)); } catch (_) { outputBuffer = null; }
+        setActiveTab('output');
+        setSource('output', outputObjectUrl, { keepTime: false, autoplay: true });
+        setStatus(LANG === 'en'
+          ? 'Ready (' + (eng === 'resemble' ? 'Resemble Enhance' : eng === 'dpdfnet' ? 'DPDFNet' : 'DeepFilterNet') + '). Listen or download the output.'
+          : 'Hazır (' + (eng === 'resemble' ? 'Resemble Enhance' : eng === 'dpdfnet' ? 'DPDFNet' : 'DeepFilterNet') + '). Çıktıyı dinleyebilir veya indirebilirsiniz.', 'ok');
+      } catch (e) {
+        console.error(e);
+        setStatus('Hata: ' + (e && e.message ? e.message : e), 'err');
+      } finally {
+        setBusy(false);
+        draw();
+      }
+    }
+
+    runBtn.addEventListener('click', runEnhance);
+
+    $('dfAtten').addEventListener('input', () => $('dfAttenVal').textContent = $('dfAtten').value);
+    $('dfBeta').addEventListener('input', () => $('dfBetaVal').textContent = (Number($('dfBeta').value) / 100).toFixed(2));
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => setActiveTab(tab.dataset.tab));
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      // Shift + sürükle: zaman aralığı seç (kullanıcı bana bu aralığı söyleyebilsin)
+      if (e.shiftKey) {
+        const d0 = activeDuration();
+        if (!d0 || !isFinite(d0) || d0 <= 0) return;
+        const r0 = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+        const t0 = r0 * d0;
+        rangeSel = { a: t0, b: t0 };
+        const moveR = (ev) => {
+          const rr = canvas.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0, (ev.clientX - rr.left) / rr.width));
+          const t = ratio * activeDuration();
+          rangeSel.a = Math.min(t0, t);
+          rangeSel.b = Math.max(t0, t);
+          updateRangeInfo();
+          draw();
+        };
+        const upR = () => { window.removeEventListener('pointermove', moveR); window.removeEventListener('pointerup', upR); updateRangeInfo(); draw(); };
+        window.addEventListener('pointermove', moveR);
+        window.addEventListener('pointerup', upR);
+        updateRangeInfo();
+        draw();
+        return;
+      }
+      if (rangeSel) { rangeSel = null; updateRangeInfo(); draw(); }
+      // EQ noktası yakalandıysa eğriyi sürükle (değilse aşağıdaki seek davranışı)
+      const px = e.clientX - rect.left, py = e.clientY - rect.top;
+      let hit = -1;
+      for (const p of eqPointPos) {
+        if (Math.hypot(px - p.x, py - p.y) <= 16) { hit = p.i; break; }
+      }
+      if (hit >= 0) {
+        const moveEq = (ev) => {
+          const r = canvas.getBoundingClientRect();
+          const yv = Math.min(Math.max(0, ev.clientY - r.top), r.height);
+          const mid = r.height / 2, amp = r.height * 0.35;
+          let g = Math.round(((mid - yv) / amp) * 12);
+          g = Math.max(-12, Math.min(12, g));
+          const el = document.getElementById('eq' + (hit + 1));
+          if (el) { el.value = String(g); el.dispatchEvent(new Event('input', { bubbles: true })); }
+          if (window.__eqSetGain) window.__eqSetGain(hit, g);
+          draw();
+        };
+        const upEq = () => { window.removeEventListener('pointermove', moveEq); window.removeEventListener('pointerup', upEq); };
+        window.addEventListener('pointermove', moveEq);
+        window.addEventListener('pointerup', upEq);
+        moveEq(e);
+        return;
+      }
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const d = activeDuration();
+      if (!d) return;
+      seekTo(d * ratio);
+      const move = (ev) => {
+        const r = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+        seekTo(activeDuration() * r);
+      };
+      const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+
+    player.addEventListener('timeupdate', draw);
+    player.addEventListener('play', draw);
+    player.addEventListener('pause', draw);
+    player.addEventListener('loadedmetadata', draw);
+    player.addEventListener('ended', draw);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'Space') return;
+      const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+      if (['input','textarea','select','button','label'].includes(tag)) return;
+      e.preventDefault();
+      togglePlay();
+    });
+
+    window.addEventListener('resize', draw);
+
+    fetch('/health').then(r => r.json()).then(j => {
+      if (!j.ok) setStatus('FFmpeg veya model bulunamadı. server.mjs içindeki yolları kontrol edin.', 'err');
+      else if (!j.hasPython) setStatus('Hazır. (Resemble için Python bulunamadı)', 'err');
+    }).catch(()=>{});
+
+    updateEngineUI();
+    applyPreset('df_voice_clean');
+    draw();
+    document.getElementById('langBtn')?.addEventListener('click', () => applyLang(LANG === 'en' ? 'tr' : 'en'));
+    applyLang(LANG);
+  
+  </script>
+  <script>
+    // Tasarıma uygun özel player kontrolleri (native audio gizli, işlevi sürüyor)
+    (function () {
+      var player = document.getElementById('player');
+      var playBtn = document.getElementById('playBtn');
+      var seekBar = document.getElementById('seekBar');
+      var volBar = document.getElementById('volBar');
+      var curTime = document.getElementById('curTime');
+      var durTime = document.getElementById('durTime');
+      if (!player || !playBtn || !seekBar || !volBar) return;
+
+      function fmt(sec) {
+        if (!isFinite(sec) || sec < 0) return '0:00';
+        var m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+        return m + ':' + (s < 10 ? '0' : '') + s;
+      }
+      var SVG_PLAY = '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><path d="M1.5 1 L10 6 L1.5 11 Z" fill="currentColor"/></svg>';
+      var SVG_PAUSE = '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><rect x="1" y="1" width="3.5" height="10" fill="currentColor"/><rect x="6.5" y="1" width="3.5" height="10" fill="currentColor"/></svg>';
+      function syncIcon() { playBtn.innerHTML = player.paused ? SVG_PLAY : SVG_PAUSE; }
+      function syncSeek() {
+        var d = player.duration;
+        curTime.textContent = fmt(player.currentTime);
+        if (isFinite(d) && d > 0) seekBar.value = String(Math.round((player.currentTime / d) * 1000));
+      }
+      function getRange() { return (window.__getRangeSel && window.__getRangeSel()) || null; }
+      playBtn.addEventListener('click', function () {
+        if (!player.src) return;
+        if (player.paused) {
+          var r = getRange();
+          if (r && r.b > r.a && (player.currentTime < r.a || player.currentTime >= r.b)) {
+            try { player.currentTime = r.a; } catch (e) {}
+          }
+          player.play().catch(function () {});
+        } else player.pause();
+      });
+      // Seçili aralık döngüsü: aralık sonuna gelince başına dön (Loop düğmesinden bağımsız)
+      var rafId = null;
+      function rangeTick() {
+        var r = getRange();
+        if (r && r.b > r.a && player.currentTime >= r.b) {
+          try { player.currentTime = r.a; } catch (e) {}
+        }
+        if (!player.paused) rafId = requestAnimationFrame(rangeTick);
+      }
+      player.addEventListener('play', function () { cancelAnimationFrame(rafId); rafId = requestAnimationFrame(rangeTick); });
+      player.addEventListener('pause', function () { cancelAnimationFrame(rafId); });
+      seekBar.addEventListener('input', function () {
+        var d = player.duration;
+        if (isFinite(d) && d > 0) player.currentTime = (Number(seekBar.value) / 1000) * d;
+        curTime.textContent = fmt(player.currentTime);
+      });
+      volBar.addEventListener('input', function () { player.volume = Number(volBar.value) / 100; });
+      player.addEventListener('play', syncIcon);
+      player.addEventListener('pause', syncIcon);
+      player.addEventListener('ended', syncIcon);
+      player.addEventListener('timeupdate', syncSeek);
+      player.addEventListener('loadedmetadata', function () {
+        durTime.textContent = fmt(player.duration);
+        syncSeek();
+      });
+      player.addEventListener('volumechange', function () {
+        volBar.value = String(Math.round(player.volume * 100));
+      });
+      var loopBtn = document.getElementById('loopBtn');
+      if (loopBtn) loopBtn.addEventListener('click', function () {
+        player.loop = !player.loop;
+        loopBtn.classList.toggle('active-s', player.loop);
+      });
+      syncIcon();
+      syncSeek();
+    })();
+  </script>
+  <script>
+    // Normalize hedef dB kaydırıcısı: değer gösterimi + normalize kapalıyken pasifleştirme
+    (function () {
+      var cb = document.getElementById('normalize');
+      var sl = document.getElementById('loudnormDb');
+      var val = document.getElementById('loudnormVal');
+      var wrap = document.getElementById('loudnormWrap');
+      if (!cb || !sl || !val) return;
+      function sync() {
+        sl.disabled = !cb.checked;
+        val.textContent = sl.value + ' dB';
+        if (wrap) wrap.style.opacity = cb.checked ? '1' : '.45';
+      }
+      cb.addEventListener('change', sync);
+      sl.addEventListener('input', sync);
+      // Preset değişiklikleri kutuyu programatik ayarlar (olay fırlatmaz); sonradan senkronla.
+      var ps = document.getElementById('presetSelect');
+      if (ps) ps.addEventListener('change', function () { setTimeout(sync, 0); });
+      ['presetPrev', 'presetNext', 'btnReset'].forEach(function (id) {
+        var b = document.getElementById(id);
+        if (b) b.addEventListener('click', function () { setTimeout(sync, 0); });
+      });
+      sync();
+    })();
+  </script>
+  <script>
+    // Ekolayzer bant değerleri + sıfırlama
+    (function () {
+      var ids = ['eq1', 'eq2', 'eq3', 'eq4', 'eq5'];
+      function fmtVal(v) { return (v > 0 ? '+' : '') + v + ' dB'; }
+      function syncOne(id) {
+        var el = document.getElementById(id), val = document.getElementById(id + 'Val');
+        if (el && val) val.textContent = fmtVal(el.value);
+      }
+      ids.forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener('input', function () { syncOne(id); });
+        syncOne(id);
+      });
+      var reset = document.getElementById('eqReset');
+      if (reset) reset.addEventListener('click', function () {
+        ids.forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) el.value = '0';
+          syncOne(id);
+        });
+      });
+    })();
+  </script>
+  <script>
+    // Gerçek zamanlı EQ önizlemesi: player WebAudio üzerinden 5 bant filtreden geçer.
+    // Başarısız olursa native oynatma aynen sürer (sessizce geri düşer).
+    (function () {
+      var player = document.getElementById('player');
+      if (!player) return;
+      var ctx = null, filters = [];
+      var freqs = [60, 250, 1000, 4000, 12000];
+      var types = ['lowshelf', 'peaking', 'peaking', 'peaking', 'highshelf'];
+      function ensureGraph() {
+        if (ctx) { if (ctx.state === 'suspended') ctx.resume().catch(function () {}); return true; }
+        try {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return false;
+          ctx = new AC();
+          var node = ctx.createMediaElementSource(player);
+          filters = freqs.map(function (f, i) {
+            var b = ctx.createBiquadFilter();
+            b.type = types[i];
+            b.frequency.value = f;
+            b.Q.value = 0.9;
+            var el = document.getElementById('eq' + (i + 1));
+            b.gain.value = el ? Number(el.value) || 0 : 0;
+            node.connect(b);
+            node = b;
+            return b;
+          });
+          node.connect(ctx.destination);
+          return true;
+        } catch (e) {
+          ctx = null; filters = [];
+          return false;
+        }
+      }
+      window.__eqSetGain = function (band, db) {
+        if (ctx && filters[band]) filters[band].gain.setTargetAtTime(db, ctx.currentTime, 0.03);
+      };
+      var btn = document.getElementById('playBtn');
+      if (btn) btn.addEventListener('click', function () { ensureGraph(); }, true);
+      player.addEventListener('play', function () { ensureGraph(); });
+    })();
+  </script>
+  </script>
+</body>
+</html>
