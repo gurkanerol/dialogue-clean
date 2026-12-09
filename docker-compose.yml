@@ -1,0 +1,14 @@
+services:
+  dialogue-clean:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      - FFMPEG=ffmpeg
+      - PYTHON=python3
+    volumes:
+      # Model önbelleği (HF indirmeleri) kalıcı olsun
+      - hf-cache:/root/.cache
+
+volumes:
+  hf-cache: {}

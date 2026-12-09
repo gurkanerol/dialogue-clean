@@ -1,0 +1,7 @@
+.git
+tmp
+__pycache__
+*.pyc
+.cache
+docs
+PROJE-NOTLARI.md
