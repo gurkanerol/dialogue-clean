@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 *.exe binary
 *.onnx binary
+bin/deep-filter-* binary
+baslat.sh text eol=lf

@@ -19,7 +19,16 @@ const PYTHON = process.env.PYTHON || firstExisting([
   String.raw`C:\Users\gurkanerol\AppData\Local\Programs\Python\Python312\python.exe`,
   String.raw`C:\Python312\python.exe`,
 ], 'python');
-const DF_BIN = process.env.DF_BIN || path.join(__dirname, 'bin', 'deep-filter.exe');
+function defaultDfBin() {
+  const plat = process.platform, arch = process.arch;
+  if (plat === 'win32') return path.join(__dirname, 'bin', 'deep-filter.exe');
+  if (plat === 'darwin') return path.join(__dirname, 'bin', arch === 'arm64' ? 'deep-filter-macos-arm64' : 'deep-filter-macos-x64');
+  return path.join(__dirname, 'bin', arch === 'arm64' ? 'deep-filter-linux-arm64' : 'deep-filter-linux-x64');
+}
+const DF_BIN = process.env.DF_BIN || defaultDfBin();
+if (process.platform !== 'win32') {
+  try { if (fs.existsSync(DF_BIN)) fs.chmodSync(DF_BIN, 0o755); } catch {}
+}
 const RESEMBLE_SCRIPT = path.join(__dirname, 'denoise_resemble.py');
 const DPDFNET_SCRIPT = path.join(__dirname, 'denoise_dpdfnet.py');
 const TMP = path.join(__dirname, 'tmp');
