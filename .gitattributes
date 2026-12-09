@@ -3,4 +3,4 @@
 *.exe binary
 *.onnx binary
 bin/deep-filter-* binary
-baslat.sh text eol=lf
+start.sh text eol=lf
