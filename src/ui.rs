@@ -809,7 +809,7 @@ impl App {
 
     fn active_duration(&self) -> f64 {
         match self.active_tab {
-            Tab::Output if self.preview_peaks.is_some() => self.preview_dur,
+            Tab::Output | Tab::Info if self.preview_peaks.is_some() => self.preview_dur,
             Tab::Output if self.output_duration > 0.0 => self.output_duration,
             _ => self.input_duration,
         }
@@ -1342,7 +1342,7 @@ impl App {
             return;
         }
         // Önizlemeden ayrılırken konumu sakla (dönüşte aynı yerden sürsün)
-        if self.active_tab == Tab::Output && self.preview_peaks.is_some() {
+        if matches!(self.active_tab, Tab::Output | Tab::Info) && self.preview_peaks.is_some() {
             self.preview_pos = self.player.position;
         }
         let was_playing = self.player.is_playing();
@@ -1351,12 +1351,24 @@ impl App {
         // Canlı EQ önizlemesi web'deki gibi her iki sekmede de aktif
         match tab {
             Tab::Input | Tab::Output => self.player.set_eq(self.eq, true),
+            Tab::Info if self.preview_audio.is_some() => self.player.set_eq(self.eq, true),
             Tab::Info => {}
         }
         // Düzenlenmiş giriş varsa bellek kopyasını yükle
         if tab == Tab::Input && self.edit_dirty {
             if let Some(bytes) = self.edit_bytes.clone() {
                 if self.player.load_bytes_at(bytes, pos).is_ok() {
+                    if was_playing {
+                        self.player.play();
+                    }
+                    return;
+                }
+            }
+        }
+        // Önizleme aktifse Settings Summary'de önizleme sesi geri yüklenir
+        if tab == Tab::Info && self.preview_audio.is_some() {
+            if let Some(bytes) = self.preview_audio.clone() {
+                if self.player.load_bytes_at(bytes, self.preview_pos).is_ok() {
                     if was_playing {
                         self.player.play();
                     }
@@ -1710,12 +1722,12 @@ impl App {
             Ok(Ok(out)) => {
                 self.preview_rx = None;
                 self.busy = false;
-                // Önizleme parçası Clean Output sekmesinde gösterilir
+                // Önizleme parçası Settings Summary sekmesinde gösterilir
                 if let Ok((mono, sr)) = engine::decode_mono(&out.data) {
                     self.preview_dur = mono.len() as f64 / sr.max(1) as f64;
                     self.preview_peaks = Some(compute_peaks(&mono, 3600));
                 }
-                self.active_tab = Tab::Output;
+                self.active_tab = Tab::Info;
                 self.preview_audio = Some(std::sync::Arc::new(out.data.clone()));
                 self.preview_pos = 0.0;
                 self.player.set_eq(self.eq, true);
@@ -2093,7 +2105,10 @@ impl App {
 
         if self.active_tab == Tab::Info {
             self.draw_info(&painter, rect);
-            self.draw_playhead(&painter, rect);
+            self.draw_summary_preview(&painter, rect);
+            if self.preview_peaks.is_none() {
+                self.draw_playhead(&painter, rect);
+            }
             return;
         }
 
@@ -2516,6 +2531,132 @@ impl App {
                 Color32::from_rgb(195, 208, 199),
             );
         }
+    }
+
+    // Önizleme dalga formu: Summary metninin altında, seçili alan tam genişlik
+    fn draw_summary_preview(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(peaks) = &self.preview_peaks else {
+            return;
+        };
+        let duration = self.active_duration();
+        if duration <= 0.0 {
+            return;
+        }
+        let wave_top = rect.top() + 204.0;
+        let wave_bottom = (rect.bottom() - 30.0).max(wave_top + 40.0);
+        let wave_rect = Rect::from_min_max(
+            Pos2::new(rect.left(), wave_top),
+            Pos2::new(rect.right(), wave_bottom),
+        );
+        let en = self.lang == Lang::En;
+        painter.text(
+            Pos2::new(rect.left() + 10.0, wave_top - 12.0),
+            Align2::LEFT_CENTER,
+            if en { "PREVIEW" } else { "ÖNİZLEME" },
+            FontId::new(10.0, FontFamily::Monospace),
+            Color32::from_rgb(127, 138, 144),
+        );
+        painter.text(
+            Pos2::new(rect.right() - 10.0, wave_top - 12.0),
+            Align2::RIGHT_CENTER,
+            if self.player.is_playing() {
+                if en { "PLAYING" } else { "ÇALIYOR" }
+            } else if en {
+                "PAUSED"
+            } else {
+                "DURAKLATILDI"
+            },
+            FontId::new(10.0, FontFamily::Monospace),
+            Color32::from_rgb(127, 138, 144),
+        );
+        // Seçili alan: önizleme parçasının tamamı
+        if let Some((a, b)) = self.range_sel {
+            if b > a {
+                painter.rect_filled(
+                    wave_rect,
+                    CornerRadius::ZERO,
+                    Color32::from_rgba_unmultiplied(240, 163, 90, 36),
+                );
+                let stroke =
+                    Stroke::new(1.5, Color32::from_rgba_unmultiplied(240, 163, 90, 220));
+                painter.line_segment(
+                    [Pos2::new(wave_rect.left(), wave_top), Pos2::new(wave_rect.left(), wave_bottom)],
+                    stroke,
+                );
+                painter.line_segment(
+                    [Pos2::new(wave_rect.right(), wave_top), Pos2::new(wave_rect.right(), wave_bottom)],
+                    stroke,
+                );
+            }
+        }
+        let mid = wave_rect.center().y;
+        painter.line_segment(
+            [Pos2::new(rect.left(), mid), Pos2::new(rect.right(), mid)],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
+        );
+        let half = wave_rect.height() * 0.35;
+        let (vs, ve) = self.view_range();
+        let vis = (ve - vs).max(1e-9);
+        let disp_gain = 10f64.powf(self.boost_db / 20.0) as f32;
+        let peak_col = Color32::from_rgb(127, 211, 166);
+        for (i, peak) in peaks.iter().enumerate() {
+            let frac = if peaks.len() > 1 {
+                i as f64 / (peaks.len() - 1) as f64
+            } else {
+                0.0
+            };
+            let t = frac * duration;
+            if t < vs || t > ve {
+                continue;
+            }
+            let x = rect.left() + ((t - vs) / vis) as f32 * rect.width();
+            let h = (*peak * disp_gain).clamp(0.01, 1.0) * half;
+            painter.line_segment(
+                [Pos2::new(x, mid - h), Pos2::new(x, mid + h)],
+                Stroke::new(1.4, peak_col),
+            );
+        }
+        if self.player.position >= vs && self.player.position <= ve {
+            let x = rect.left() + ((self.player.position - vs) / vis) as f32 * rect.width();
+            painter.line_segment(
+                [Pos2::new(x, wave_top), Pos2::new(x, wave_bottom)],
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(216, 196, 106, 230)),
+            );
+            let tx = x.clamp(rect.left() + 6.0, rect.right() - 6.0);
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(tx - 6.0, wave_top),
+                    Pos2::new(tx + 6.0, wave_top),
+                    Pos2::new(tx, wave_top + 10.0),
+                ],
+                Color32::from_rgb(216, 196, 106),
+                Stroke::new(1.0, Color32::from_black_alpha(120)),
+            ));
+        }
+        let hz_col = Color32::from_rgb(109, 120, 126);
+        let hz_font = FontId::new(10.0, FontFamily::Monospace);
+        let by = rect.bottom() - 13.0;
+        painter.text(
+            Pos2::new(rect.left() + 10.0, by),
+            Align2::LEFT_CENTER,
+            fmt_time(vs),
+            hz_font.clone(),
+            hz_col,
+        );
+        painter.text(
+            rect.center_bottom() + Vec2::new(0.0, -13.0),
+            Align2::CENTER_CENTER,
+            fmt_time((vs + ve) / 2.0),
+            hz_font.clone(),
+            hz_col,
+        );
+        painter.text(
+            Pos2::new(rect.right() - 10.0, by),
+            Align2::RIGHT_CENTER,
+            fmt_time(ve),
+            hz_font,
+            hz_col,
+        );
     }
 
     fn draw_info(&self, painter: &egui::Painter, rect: Rect) {
