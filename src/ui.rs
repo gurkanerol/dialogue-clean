@@ -61,6 +61,8 @@ pub struct App {
     edit_bytes: Option<std::sync::Arc<Vec<u8>>>,
     clipboard: Vec<f32>,
     clipboard_sr: u32,
+    zoom: f64,
+    view_start: f64,
     busy: bool,
     job_rx: Option<Receiver<Result<engine::EnhanceOut, String>>>,
     status: String,
@@ -557,6 +559,8 @@ impl App {
             edit_bytes: None,
             clipboard: Vec::new(),
             clipboard_sr: 0,
+            zoom: 1.0,
+            view_start: 0.0,
             busy: false,
             job_rx: None,
             status: String::new(),
@@ -656,6 +660,37 @@ impl App {
         );
     }
 
+    fn view_range(&self) -> (f64, f64) {
+        let dur = self.active_duration();
+        if dur <= 0.0 || self.zoom <= 1.0 {
+            return (0.0, dur);
+        }
+        let vis = dur / self.zoom;
+        let start = self.view_start.clamp(0.0, (dur - vis).max(0.0));
+        (start, start + vis)
+    }
+
+    fn zoom_at(&mut self, factor: f64, center_t: f64) {
+        let dur = self.active_duration();
+        if dur <= 0.0 {
+            return;
+        }
+        let (vs, ve) = self.view_range();
+        let frac = if ve > vs {
+            ((center_t - vs) / (ve - vs)).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        self.zoom = (self.zoom * factor).clamp(1.0, 64.0);
+        if self.zoom <= 1.001 {
+            self.zoom = 1.0;
+            self.view_start = 0.0;
+            return;
+        }
+        let vis = dur / self.zoom;
+        self.view_start = (center_t - frac * vis).clamp(0.0, (dur - vis).max(0.0));
+    }
+
     fn active_duration(&self) -> f64 {
         match self.active_tab {
             Tab::Output if self.output_duration > 0.0 => self.output_duration,
@@ -676,6 +711,8 @@ impl App {
         self.edit_samples = None;
         self.edit_dirty = false;
         self.edit_bytes = None;
+        self.zoom = 1.0;
+        self.view_start = 0.0;
 
         let name = path
             .file_name()
@@ -685,7 +722,7 @@ impl App {
 
         match decode_waveform(&path) {
             Ok((samples, dur, sr)) => {
-                self.input_peaks = compute_peaks(&samples, 900);
+                self.input_peaks = compute_peaks(&samples, 3600);
                 self.input_duration = dur;
                 // Düzenleme tamponu (Ctrl+C/X/V): makul boyutta ise tut
                 if samples.len() <= 16_000_000 {
@@ -901,7 +938,7 @@ impl App {
         if sr == 0 {
             return;
         }
-        self.input_peaks = compute_peaks(&samples, 900);
+        self.input_peaks = compute_peaks(&samples, 3600);
         self.input_duration = samples.len() as f64 / sr as f64;
         let bytes = encode_wav(&samples, sr);
         self.edit_bytes = Some(std::sync::Arc::new(bytes));
@@ -986,7 +1023,7 @@ impl App {
                         self.output_filename = out.filename.clone();
                         match decode_waveform(&path) {
                             Ok((samples, dur, _sr)) => {
-                                self.output_peaks = compute_peaks(&samples, 900);
+                                self.output_peaks = compute_peaks(&samples, 3600);
                                 self.output_duration = dur;
                             }
                             Err(_) => {
@@ -1254,13 +1291,25 @@ impl App {
             Vec::new()
         };
 
+        let (view_s, view_e) = self.view_range();
+        let view_len = (view_e - view_s).max(1e-9);
         let time_at = |pos: Pos2| -> f64 {
             if duration <= 0.0 {
                 return 0.0;
             }
-            let ratio = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            ratio as f64 * duration
+            let ratio = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0) as f64;
+            view_s + ratio * view_len
         };
+
+        // Fare tekerleği: imleç merkezli zoom
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll.abs() > 0.01 {
+                let center_t = pointer.map_or((view_s + view_e) / 2.0, |p| time_at(p));
+                let factor = (scroll * 0.0015).exp() as f64;
+                self.zoom_at(factor, center_t);
+            }
+        }
 
         if response.drag_started() {
             if let Some(pos) = pointer {
@@ -1355,17 +1404,23 @@ impl App {
         );
 
         let draw_peaks = |peaks: &[f32], color: Color32, width_px: f32| {
-            if peaks.is_empty() {
+            if peaks.is_empty() || duration <= 0.0 {
                 return;
             }
             let half = rect.height() * 0.44;
+            let (vs, ve) = self.view_range();
+            let vis = (ve - vs).max(1e-9);
             for (i, peak) in peaks.iter().enumerate() {
-                let ratio = if peaks.len() > 1 {
-                    i as f32 / (peaks.len() - 1) as f32
+                let frac = if peaks.len() > 1 {
+                    i as f64 / (peaks.len() - 1) as f64
                 } else {
                     0.0
                 };
-                let x = rect.left() + ratio * rect.width();
+                let t = frac * duration;
+                if t < vs || t > ve {
+                    continue;
+                }
+                let x = rect.left() + ((t - vs) / vis) as f32 * rect.width();
                 let h = (*peak).clamp(0.01, 1.0) * half;
                 painter.line_segment(
                     [Pos2::new(x, mid - h), Pos2::new(x, mid + h)],
@@ -1402,8 +1457,10 @@ impl App {
 
         if let Some((a, b)) = self.range_sel {
             if duration > 0.0 && b > a {
-                let x1 = rect.left() + (a / duration) as f32 * rect.width();
-                let x2 = rect.left() + (b / duration) as f32 * rect.width();
+                let (vs, ve) = self.view_range();
+                let vis = (ve - vs).max(1e-9);
+                let x1 = rect.left() + ((a - vs) / vis) as f32 * rect.width();
+                let x2 = rect.left() + ((b - vs) / vis) as f32 * rect.width();
                 painter.rect_filled(
                     Rect::from_two_pos(Pos2::new(x1, rect.top()), Pos2::new(x2, rect.bottom())),
                     CornerRadius::ZERO,
@@ -1506,7 +1563,12 @@ impl App {
         if duration <= 0.0 {
             return;
         }
-        let ratio = (self.player.position / duration).clamp(0.0, 1.0) as f32;
+        let (vs, ve) = self.view_range();
+        let vis = (ve - vs).max(1e-9);
+        if self.player.position < vs || self.player.position > ve {
+            return;
+        }
+        let ratio = ((self.player.position - vs) / vis) as f32;
         let x = rect.left() + ratio * rect.width();
         painter.line_segment(
             [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
@@ -1590,29 +1652,29 @@ impl App {
                 Color32::from_rgb(207, 216, 220),
             );
         }
-        // .screen-hz: alt satır 0:00 / orta / son
-        let dur = self.active_duration();
+        // .screen-hz: alt satır görünür aralığın başı / ortası / sonu
+        let (vs, ve) = self.view_range();
         let hz_col = Color32::from_rgb(109, 120, 126);
         let hz_font = FontId::new(10.0, FontFamily::Monospace);
         let by = rect.bottom() - 13.0;
         painter.text(
             Pos2::new(rect.left() + 10.0, by),
             Align2::LEFT_CENTER,
-            "0:00",
+            fmt_time(vs),
             hz_font.clone(),
             hz_col,
         );
         painter.text(
             rect.center_bottom() + Vec2::new(0.0, -13.0),
             Align2::CENTER_CENTER,
-            fmt_time(dur / 2.0),
+            fmt_time((vs + ve) / 2.0),
             hz_font.clone(),
             hz_col,
         );
         painter.text(
             Pos2::new(rect.right() - 10.0, by),
             Align2::RIGHT_CENTER,
-            fmt_time(dur),
+            fmt_time(ve),
             hz_font,
             hz_col,
         );
@@ -1749,6 +1811,17 @@ impl eframe::App for App {
         let loop_whole = self.loop_enabled;
         self.player.tick(range_for_player, loop_whole, locked);
 
+        // Zoom'da çalma konumu görünür aralığın dışına çıkarsa görünümü takip et
+        if self.player.is_playing() && self.zoom > 1.0 {
+            let (vs, ve) = self.view_range();
+            let pos = self.player.position;
+            if pos < vs || pos >= ve {
+                let vis = ve - vs;
+                let dur = self.active_duration();
+                self.view_start = (pos - vis * 0.1).clamp(0.0, (dur - vis).max(0.0));
+            }
+        }
+
         // Pencere sabit boyutlu: büyütme durumu oluşursa anında geri al (çift tıklama dahil)
         if ctx.input(|i| i.viewport().maximized == Some(true)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
@@ -1789,6 +1862,21 @@ impl eframe::App for App {
             self.paste_clipboard();
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::A)) {
             self.select_all();
+        }
+
+        // Zoom kısayolları: Ctrl+= yakınlaş, Ctrl+- uzaklaş, Ctrl+0 sıfırla (merkez: çalma konumu)
+        if ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::CTRL, egui::Key::Plus)
+                || i.consume_key(egui::Modifiers::CTRL, egui::Key::Equals)
+        }) {
+            let c = self.player.position;
+            self.zoom_at(1.5, c);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Minus)) {
+            let c = self.player.position;
+            self.zoom_at(1.0 / 1.5, c);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Num0)) {
+            self.zoom = 1.0;
+            self.view_start = 0.0;
         }
 
         // Space: odak hangi widget'te olursa olsun oynat/duraklat (tuşu tüket, buton da tetiklenmesin)
