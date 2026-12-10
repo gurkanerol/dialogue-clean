@@ -648,6 +648,54 @@ impl App {
         }
     }
 
+    fn reset_all(&mut self) {
+        // İlk açılış ekranına tam sıfırlama
+        self.job_rx = None;
+        self.busy = false;
+        self.player.stop();
+        self.preset_popup = false;
+        self.range_sel = None;
+        self.range_anchor = None;
+        self.right_dragging = false;
+        self.dragging_eq = None;
+        self.seeking = false;
+        self.seek_dragging = false;
+        self.eq = [0.0; 5];
+        self.player.set_eq(self.eq, true);
+        self.zoom = 1.0;
+        self.view_start = 0.0;
+        self.loop_enabled = false;
+        self.player.loop_range = false;
+        self.volume = 100.0;
+        self.player.set_volume(1.0);
+        self.file_path = None;
+        self.file_name.clear();
+        self.file_size = 0;
+        self.input_peaks.clear();
+        self.input_duration = 0.0;
+        self.output_path = None;
+        self.output_peaks.clear();
+        self.output_duration = 0.0;
+        self.output_filename.clear();
+        self.edit_samples = None;
+        self.edit_dirty = false;
+        self.edit_bytes = None;
+        self.out_samples = None;
+        self.out_dirty = false;
+        self.out_bytes = None;
+        self.clipboard.clear();
+        self.clipboard_sr = 0;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.active_tab = Tab::Input;
+        let idx = self
+            .presets
+            .iter()
+            .position(|p| p.id == "df_voice_clean")
+            .unwrap_or(0);
+        self.apply_preset(idx);
+    }
+
     fn apply_preset(&mut self, idx: usize) {
         if idx >= self.presets.len() {
             return;
@@ -2372,12 +2420,7 @@ impl eframe::App for App {
                             IconKind::Reset,
                         );
                         if reset_resp.clicked() {
-                            let idx = self
-                                .presets
-                                .iter()
-                                .position(|p| p.id == "df_voice_clean")
-                                .unwrap_or(0);
-                            self.apply_preset(idx);
+                            self.reset_all();
                         }
                     });
                 });
