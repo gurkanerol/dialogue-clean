@@ -827,9 +827,21 @@ impl App {
         }
     }
 
+    fn edit_unavailable(&mut self) {
+        self.set_status(
+            self.t(
+                "Düzenleme kullanılamıyor (dosya çok büyük olabilir)",
+                "Editing unavailable (file may be too large)",
+            )
+            .to_string(),
+            StatusKind::Err,
+        );
+    }
+
     fn copy_range(&mut self) {
         let sr = self.edit_sr;
         let Some(samples) = self.edit_samples.as_ref() else {
+            self.edit_unavailable();
             return;
         };
         if let Some((i, j)) = self.edit_range_idx() {
@@ -852,6 +864,10 @@ impl App {
     }
 
     fn cut_range(&mut self) {
+        if self.edit_samples.is_none() {
+            self.edit_unavailable();
+            return;
+        }
         let Some((i, j)) = self.edit_range_idx() else {
             return;
         };
@@ -878,7 +894,16 @@ impl App {
     }
 
     fn paste_clipboard(&mut self) {
+        if self.edit_samples.is_none() {
+            self.edit_unavailable();
+            return;
+        }
         if self.clipboard.is_empty() || self.edit_sr == 0 {
+            self.set_status(
+                self.t("Pano boş — önce Ctrl+C", "Clipboard empty — Ctrl+C first")
+                    .to_string(),
+                StatusKind::Err,
+            );
             return;
         }
         let sr = self.edit_sr;
@@ -919,6 +944,10 @@ impl App {
     }
 
     fn select_all(&mut self) {
+        if self.edit_samples.is_none() {
+            self.edit_unavailable();
+            return;
+        }
         if let Some(samples) = &self.edit_samples {
             if self.edit_sr > 0 && !samples.is_empty() {
                 self.range_sel = Some((0.0, samples.len() as f64 / self.edit_sr as f64));
