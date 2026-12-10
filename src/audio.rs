@@ -474,6 +474,27 @@ pub fn decode_waveform(path: &Path) -> Result<(Vec<f32>, f64, u32), String> {
     Ok((mono, dur, sample_rate as u32))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eq_peaking_boosts_its_band() {
+        fn rms_after(gains: [f64; 5]) -> f64 {
+            let src = rodio::source::SineWave::new(1000.0);
+            let mut eq = EqSource::new(src, &gains, true);
+            let samples: Vec<f32> = eq.by_ref().take(44100).collect();
+            let tail = &samples[20000..];
+            (tail.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / tail.len() as f64).sqrt()
+        }
+        let plain = rms_after([0.0; 5]);
+        let boosted = rms_after([0.0, 0.0, 12.0, 0.0, 0.0]);
+        let cut = rms_after([0.0, 0.0, -12.0, 0.0, 0.0]);
+        assert!(boosted > plain * 2.0, "boosted {boosted} plain {plain}");
+        assert!(cut < plain * 0.6, "cut {cut} plain {plain}");
+    }
+}
+
 pub fn compute_peaks(samples: &[f32], bars: usize) -> Vec<f32> {
     if samples.is_empty() || bars == 0 {
         return Vec::new();

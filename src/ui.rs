@@ -60,6 +60,10 @@ pub struct App {
     edit_sr: u32,
     edit_dirty: bool,
     edit_bytes: Option<std::sync::Arc<Vec<u8>>>,
+    out_samples: Option<Vec<f32>>,
+    out_sr: u32,
+    out_dirty: bool,
+    out_bytes: Option<std::sync::Arc<Vec<u8>>>,
     clipboard: Vec<f32>,
     clipboard_sr: u32,
     zoom: f64,
@@ -559,6 +563,10 @@ impl App {
             edit_sr: 0,
             edit_dirty: false,
             edit_bytes: None,
+            out_samples: None,
+            out_sr: 0,
+            out_dirty: false,
+            out_bytes: None,
             clipboard: Vec::new(),
             clipboard_sr: 0,
             zoom: 1.0,
@@ -714,6 +722,9 @@ impl App {
         self.edit_samples = None;
         self.edit_dirty = false;
         self.edit_bytes = None;
+        self.out_samples = None;
+        self.out_dirty = false;
+        self.out_bytes = None;
         self.zoom = 1.0;
         self.view_start = 0.0;
 
@@ -822,12 +833,41 @@ impl App {
     }
 
     // --- Düzenleme kısayolları (Ctrl+C/X/V/A): seçili aralığı kopyala/kes/yapıştır ---
+    fn edit_is_output(&self) -> bool {
+        self.active_tab == Tab::Output
+    }
+
+    fn active_samples(&self) -> Option<&Vec<f32>> {
+        if self.edit_is_output() {
+            self.out_samples.as_ref()
+        } else {
+            self.edit_samples.as_ref()
+        }
+    }
+
+    fn active_samples_mut(&mut self) -> Option<&mut Vec<f32>> {
+        if self.edit_is_output() {
+            self.out_samples.as_mut()
+        } else {
+            self.edit_samples.as_mut()
+        }
+    }
+
+    fn active_sr(&self) -> u32 {
+        if self.edit_is_output() {
+            self.out_sr
+        } else {
+            self.edit_sr
+        }
+    }
+
     fn edit_range_idx(&self) -> Option<(usize, usize)> {
-        let samples = self.edit_samples.as_ref()?;
-        if self.edit_sr == 0 || samples.is_empty() {
+        let samples = self.active_samples()?;
+        let sr_val = self.active_sr();
+        if sr_val == 0 || samples.is_empty() {
             return None;
         }
-        let sr = self.edit_sr as f64;
+        let sr = sr_val as f64;
         match self.range_sel {
             Some((a, b)) if b > a => {
                 let i = ((a * sr) as usize).min(samples.len());
@@ -854,16 +894,18 @@ impl App {
     }
 
     fn copy_range(&mut self) {
-        let sr = self.edit_sr;
-        let Some(samples) = self.edit_samples.as_ref() else {
-            self.edit_unavailable();
-            return;
+        let sr = self.active_sr();
+        let copied: Vec<f32> = {
+            let Some(samples) = self.active_samples() else {
+                self.edit_unavailable();
+                return;
+            };
+            match self.edit_range_idx() {
+                Some((i, j)) => samples[i..j].to_vec(),
+                None => samples.clone(),
+            }
         };
-        if let Some((i, j)) = self.edit_range_idx() {
-            self.clipboard = samples[i..j].to_vec();
-        } else {
-            self.clipboard = samples.clone();
-        }
+        self.clipboard = copied;
         self.clipboard_sr = sr;
         if sr > 0 {
             self.set_status(
@@ -879,29 +921,33 @@ impl App {
     }
 
     fn cut_range(&mut self) {
-        if self.edit_samples.is_none() {
+        if self.active_samples().is_none() {
             self.edit_unavailable();
             return;
         }
         let Some((i, j)) = self.edit_range_idx() else {
             return;
         };
-        {
-            let Some(samples) = self.edit_samples.as_mut() else {
+        let sr = self.active_sr();
+        let cut: Vec<f32> = {
+            let Some(samples) = self.active_samples() else {
                 return;
             };
-            self.clipboard = samples[i..j].to_vec();
-            self.clipboard_sr = self.edit_sr;
+            samples[i..j].to_vec()
+        };
+        if let Some(samples) = self.active_samples_mut() {
             for s in &mut samples[i..j] {
                 *s = 0.0;
             }
         }
+        self.clipboard = cut;
+        self.clipboard_sr = sr;
         self.after_edit();
         self.set_status(
             format!(
                 "{} ({:.1} {})",
                 self.t("Kesildi", "Cut"),
-                (j - i) as f64 / self.edit_sr.max(1) as f64,
+                (j - i) as f64 / sr.max(1) as f64,
                 self.t("sn", "s")
             ),
             StatusKind::Ok,
@@ -909,11 +955,12 @@ impl App {
     }
 
     fn paste_clipboard(&mut self) {
-        if self.edit_samples.is_none() {
+        if self.active_samples().is_none() {
             self.edit_unavailable();
             return;
         }
-        if self.clipboard.is_empty() || self.edit_sr == 0 {
+        let sr = self.active_sr();
+        if self.clipboard.is_empty() || sr == 0 {
             self.set_status(
                 self.t("Pano boş — önce Ctrl+C", "Clipboard empty — Ctrl+C first")
                     .to_string(),
@@ -921,8 +968,7 @@ impl App {
             );
             return;
         }
-        let sr = self.edit_sr;
-        let clip: Vec<f32> = if self.clipboard_sr == self.edit_sr || self.clipboard_sr == 0 {
+        let clip: Vec<f32> = if self.clipboard_sr == sr || self.clipboard_sr == 0 {
             self.clipboard.clone()
         } else {
             let ratio = self.clipboard_sr as f64 / sr as f64;
@@ -936,8 +982,8 @@ impl App {
         };
         let clip_len = clip.len();
         let at = ((self.player.position * sr as f64) as usize)
-            .min(self.edit_samples.as_ref().map_or(0, |s| s.len()));
-        if let Some(samples) = self.edit_samples.as_mut() {
+            .min(self.active_samples().map_or(0, |s| s.len()));
+        if let Some(samples) = self.active_samples_mut() {
             samples.splice(at..at, clip);
         } else {
             return;
@@ -959,13 +1005,14 @@ impl App {
     }
 
     fn select_all(&mut self) {
-        if self.edit_samples.is_none() {
+        let sr = self.active_sr();
+        if self.active_samples().is_none() {
             self.edit_unavailable();
             return;
         }
-        if let Some(samples) = &self.edit_samples {
-            if self.edit_sr > 0 && !samples.is_empty() {
-                self.range_sel = Some((0.0, samples.len() as f64 / self.edit_sr as f64));
+        if let Some(samples) = self.active_samples() {
+            if sr > 0 && !samples.is_empty() {
+                self.range_sel = Some((0.0, samples.len() as f64 / sr as f64));
                 self.set_status(
                     self.t("Tümü seçildi", "All selected").to_string(),
                     StatusKind::Ok,
@@ -975,23 +1022,43 @@ impl App {
     }
 
     fn after_edit(&mut self) {
-        let Some(samples) = self.edit_samples.clone() else {
+        let is_out = self.edit_is_output();
+        let samples_opt = if is_out {
+            self.out_samples.clone()
+        } else {
+            self.edit_samples.clone()
+        };
+        let Some(samples) = samples_opt else {
             return;
         };
-        let sr = self.edit_sr;
+        let sr = self.active_sr();
         if sr == 0 {
             return;
         }
-        self.input_peaks = compute_peaks(&samples, 3600);
-        self.input_duration = samples.len() as f64 / sr as f64;
+        let peaks = compute_peaks(&samples, 3600);
+        let dur = samples.len() as f64 / sr as f64;
         let bytes = encode_wav(&samples, sr);
-        self.edit_bytes = Some(std::sync::Arc::new(bytes));
-        self.edit_dirty = true;
-        if self.active_tab == Tab::Input {
+        if is_out {
+            self.output_peaks = peaks;
+            self.output_duration = dur;
+            self.out_bytes = Some(std::sync::Arc::new(bytes));
+            self.out_dirty = true;
+        } else {
+            self.input_peaks = peaks;
+            self.input_duration = dur;
+            self.edit_bytes = Some(std::sync::Arc::new(bytes));
+            self.edit_dirty = true;
+        }
+        if matches!(self.active_tab, Tab::Input | Tab::Output) {
             let was_playing = self.player.is_playing();
             let pos = self.player.position;
             self.player.set_eq(self.eq, true);
-            if let Some(b) = self.edit_bytes.clone() {
+            let b = if is_out {
+                self.out_bytes.clone()
+            } else {
+                self.edit_bytes.clone()
+            };
+            if let Some(b) = b {
                 if self.player.load_bytes_at(b, pos).is_ok() && was_playing {
                     self.player.play();
                 }
@@ -1006,15 +1073,25 @@ impl App {
         let was_playing = self.player.is_playing();
         let pos = self.player.position;
         self.active_tab = tab;
-        // Canlı EQ önizlemesi yalnız giriş sinyalinde (çıktı zaten EQ'lu pişiyor)
+        // Canlı EQ önizlemesi web'deki gibi her iki sekmede de aktif
         match tab {
-            Tab::Input => self.player.set_eq(self.eq, true),
-            Tab::Output => self.player.set_eq(self.eq, false),
+            Tab::Input | Tab::Output => self.player.set_eq(self.eq, true),
             Tab::Info => {}
         }
         // Düzenlenmiş giriş varsa bellek kopyasını yükle
         if tab == Tab::Input && self.edit_dirty {
             if let Some(bytes) = self.edit_bytes.clone() {
+                if self.player.load_bytes_at(bytes, pos).is_ok() {
+                    if was_playing {
+                        self.player.play();
+                    }
+                    return;
+                }
+            }
+        }
+        // Düzenlenmiş çıkış varsa bellek kopyasını yükle
+        if tab == Tab::Output && self.out_dirty {
+            if let Some(bytes) = self.out_bytes.clone() {
                 if self.player.load_bytes_at(bytes, pos).is_ok() {
                     if was_playing {
                         self.player.play();
@@ -1066,18 +1143,29 @@ impl App {
                     Ok(()) => {
                         self.output_filename = out.filename.clone();
                         match decode_waveform(&path) {
-                            Ok((samples, dur, _sr)) => {
+                            Ok((samples, dur, sr)) => {
                                 self.output_peaks = compute_peaks(&samples, 3600);
                                 self.output_duration = dur;
+                                // Çıkış düzenlemesi tamponu (girişten bağımsız)
+                                if samples.len() <= 16_000_000 {
+                                    self.out_samples = Some(samples);
+                                    self.out_sr = sr;
+                                } else {
+                                    self.out_samples = None;
+                                    self.out_sr = sr;
+                                }
                             }
                             Err(_) => {
                                 self.output_peaks.clear();
                                 self.output_duration = 0.0;
+                                self.out_samples = None;
                             }
                         }
+                        self.out_dirty = false;
+                        self.out_bytes = None;
                         self.output_path = Some(path.clone());
                         self.active_tab = Tab::Output;
-                        self.player.set_eq(self.eq, false);
+                        self.player.set_eq(self.eq, true);
                         let _ = self.player.load(&path);
                         let start = self
                             .range_sel
@@ -1108,6 +1196,9 @@ impl App {
                 self.output_peaks.clear();
                 self.output_duration = 0.0;
                 self.output_filename.clear();
+                self.out_samples = None;
+                self.out_dirty = false;
+                self.out_bytes = None;
                 self.set_status(format!("{}: {}", self.t("Hata", "Error"), e), StatusKind::Err)
             }
             None => {
@@ -1253,7 +1344,16 @@ impl App {
             self.pick_save_dialog(&suggested)
         };
         let Some(dest) = dest_opt else { return };
-        match std::fs::copy(&src, &dest) {
+        // Düzenlenmiş çıkış varsa düzenlenen kopya kaydedilir
+        let result = if self.out_dirty {
+            match &self.out_bytes {
+                Some(b) => std::fs::write(&dest, &**b),
+                None => std::fs::copy(&src, &dest).map(|_| ()),
+            }
+        } else {
+            std::fs::copy(&src, &dest).map(|_| ())
+        };
+        match result {
             Ok(_) => {
                 if let Some(parent) = dest.parent() {
                     self.save_dir = Some(parent.to_path_buf());
@@ -1483,7 +1583,7 @@ impl App {
             let was_eq = self.dragging_eq.take();
             self.range_anchor = None;
             self.seeking = false;
-            if was_eq.is_some() && self.active_tab == Tab::Input {
+            if was_eq.is_some() && matches!(self.active_tab, Tab::Input | Tab::Output) {
                 // Canlı EQ: yeni kazançlarla aynı konumdan yeniden yükle
                 self.player.set_eq(self.eq, true);
                 self.player.reload_current();
