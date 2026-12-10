@@ -844,6 +844,88 @@ mod engine_tests {
             eprintln!("{} ok: {} samples", engine, mono.len());
         }
     }
+
+    #[test]
+    fn presets_distinct_outputs() {
+        let path = std::env::var("DC_TEST_SAMPLE")
+            .unwrap_or_else(|_| "C:\\Users\\gurkanerol\\Desktop\\ses.mp3".to_string());
+        let Ok(bytes) = std::fs::read(&path) else {
+            eprintln!("sample yok, test atlandi: {}", path);
+            return;
+        };
+        let (mono, sr) = decode_mono(&bytes).unwrap();
+        if mono.len() < sr as usize * 6 {
+            eprintln!("sample cok kisa ({}), test atlandi", mono.len());
+            return;
+        }
+        let a = (2.0 * sr as f64) as usize;
+        let b = ((14.0 * sr as f64) as usize).min(mono.len());
+        let seg = encode_wav_pcm16(&mono[a..b], sr);
+        let rms_db = |s: &[f32]| -> f64 {
+            let m = s.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>()
+                / s.len().max(1) as f64;
+            10.0 * m.log10()
+        };
+        let dry_rms = rms_db(&mono[a..b]);
+        eprintln!("dry RMS={:.1} dBFS", dry_rms);
+        let mut outs: Vec<(String, Vec<f32>)> = Vec::new();
+        for p in crate::presets::presets() {
+            let params = json!({
+                "engine": p.engine,
+                "mix": p.noise / 100.0,
+                "highpass": p.highpass,
+                "lowpass": 0,
+                "normalize": false,
+                "output_gain": 1.0,
+                "format": "wav",
+                "df_postfilter": p.df_postfilter,
+                "df_atten": p.df_atten,
+                "df_beta": p.df_beta,
+                "resemble_lambd": p.resemble_lambd,
+                "resemble_denoise_only": p.resemble_denoise_only,
+                "resemble_nfe": p.resemble_nfe,
+                "resemble_tau": p.resemble_tau,
+                "dpdfnet_attn": p.dpdf_atten,
+                "gate": p.gate_db,
+                "gate_ratio": p.gate_ratio,
+                "eq_gains": "0,0,0,0,0",
+                "mute_a": -1.0,
+                "mute_b": -1.0,
+            });
+            let out = enhance_file(&params, "seg.wav", &seg)
+                .unwrap_or_else(|e| panic!("{} failed: {}", p.id, e));
+            let (m, _sr) = decode_mono(&out.data).unwrap();
+            eprintln!(
+                "{} ({}/{}): RMS={:.1} dBFS (dry fark {:.1} dB)",
+                p.id,
+                p.engine,
+                p.name_en,
+                rms_db(&m),
+                rms_db(&m) - dry_rms
+            );
+            outs.push((p.id.to_string(), m));
+        }
+        // Aynı motor içindeki presetler ve motorlar arası fark: normalize edilmiş fark RMS oranı
+        let rel_diff = |x: &[f32], y: &[f32]| -> f64 {
+            let n = x.len().min(y.len());
+            let d: f64 = (0..n).map(|i| {
+                let dd = x[i] as f64 - y[i] as f64;
+                dd * dd
+            }).sum::<f64>()
+                / n.max(1) as f64;
+            let s: f64 = (0..n).map(|i| (x[i] as f64) * (x[i] as f64)).sum::<f64>()
+                / n.max(1) as f64;
+            (d / s.max(1e-12)).sqrt()
+        };
+        for w in outs.windows(2) {
+            eprintln!(
+                "fark {} vs {}: {:.3}",
+                w[0].0,
+                w[1].0,
+                rel_diff(&w[0].1, &w[1].1)
+            );
+        }
+    }
 }
 
 pub fn health() -> Value {
