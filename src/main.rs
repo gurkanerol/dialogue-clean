@@ -56,7 +56,40 @@ fn install_fonts(ctx: &egui::Context) {
     }
 }
 
+fn pid_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        extern "system" {
+            fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut std::ffi::c_void;
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        let h = OpenProcess(0x1000, 0, pid);
+        if h.is_null() {
+            false
+        } else {
+            CloseHandle(h);
+            true
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        pid != 0
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    // Tek pencere: eski kopyaların açık kalıp karışıklık yaratmasını önle
+    let lock_path = std::env::temp_dir().join("dialogue-clean.lock");
+    let my_pid = std::process::id();
+    if let Ok(content) = std::fs::read_to_string(&lock_path) {
+        if let Ok(old_pid) = content.trim().parse::<u32>() {
+            if old_pid != my_pid && pid_alive(old_pid) {
+                return Ok(());
+            }
+        }
+    }
+    let _ = std::fs::write(&lock_path, my_pid.to_string());
+
     let mut style = egui::Style::default();
     style.visuals.dark_mode = true;
     style.visuals.window_fill = egui::Color32::from_rgb(26, 30, 33);
