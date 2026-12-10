@@ -541,7 +541,7 @@ impl App {
             highpass: 80.0,
             voice: 100.0,
             normalize: true,
-            boost_db: 0.0,
+            boost_db: 10.0,
             eq: [0.0; 5],
             file_path: None,
             file_name: String::new(),
@@ -668,6 +668,7 @@ impl App {
         self.player.loop_range = false;
         self.volume = 100.0;
         self.player.set_volume(1.0);
+        self.boost_db = 10.0;
         self.file_path = None;
         self.file_name.clear();
         self.file_size = 0;
