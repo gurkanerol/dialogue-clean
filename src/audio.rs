@@ -8,6 +8,8 @@ pub struct Player {
     handle: Option<MixerDeviceSink>,
     sink: Option<RodioPlayer>,
     path: Option<PathBuf>,
+    pending_reload: Option<f64>,
+    ended: bool,
     pub duration: f64,
     pub position: f64,
     pub playing: bool,
@@ -27,6 +29,8 @@ impl Player {
             handle: None,
             sink: None,
             path: None,
+            pending_reload: None,
+            ended: false,
             duration: 0.0,
             position: 0.0,
             playing: false,
@@ -46,6 +50,10 @@ impl Player {
     }
 
     pub fn load(&mut self, path: &Path) -> Result<(), String> {
+        self.load_at(path, 0.0)
+    }
+
+    fn load_at(&mut self, path: &Path, pos: f64) -> Result<(), String> {
         self.ensure_handle()?;
         self.stop_internal();
         let file = File::open(path).map_err(|e| e.to_string())?;
@@ -58,12 +66,18 @@ impl Player {
         let handle = self.handle.as_ref().unwrap();
         let sink = RodioPlayer::connect_new(&handle.mixer());
         sink.set_volume(self.volume as f32);
-        sink.append(decoder);
+        if pos > 0.05 {
+            sink.append(decoder.skip_duration(Duration::from_secs_f64(pos)));
+        } else {
+            sink.append(decoder);
+        }
         sink.pause();
         self.sink = Some(sink);
         self.path = Some(path.to_path_buf());
-        self.position = 0.0;
+        self.position = pos.clamp(0.0, self.duration.max(0.0));
         self.playing = false;
+        self.pending_reload = None;
+        self.ended = false;
         Ok(())
     }
 
@@ -76,13 +90,20 @@ impl Player {
 
     pub fn play(&mut self) {
         self.ensure_handle().ok();
-        // Parça bittiyse decoder tükenmiştir; seek çalışmaz, dosyayı baştan yükle.
-        if self.duration > 0.0 && self.position >= self.duration - 0.05 {
+        if let Some(t) = self.pending_reload.take() {
+            // Başarısız seek'in telafisi: hedefe yükleyip oradan başlat
+            self.reload_from(t);
+            return;
+        }
+        let at_end = self.ended
+            || (self.duration > 0.0 && self.position >= self.duration - 0.2)
+            || self.sink.as_ref().map_or(false, |s| s.empty());
+        if at_end {
+            // Web <audio>: bitişte play() başa döner. Decoder tükenmiştir; baştan yükle.
             if let Some(p) = self.path.clone() {
-                if self.load(&p).is_ok() {
-                    // load() duraklatır; position 0'a döner
-                }
+                let _ = self.load(&p);
             }
+            self.ended = false;
         }
         if let Some(s) = &self.sink {
             s.play();
@@ -108,16 +129,29 @@ impl Player {
     pub fn stop(&mut self) {
         self.stop_internal();
         self.position = 0.0;
+        self.pending_reload = None;
+        self.ended = false;
     }
 
     pub fn seek(&mut self, pos: f64) {
         let pos = pos.clamp(0.0, self.duration.max(0.0));
+        let backward = pos < self.position - 0.01;
+        self.position = pos;
+        self.ended = false;
+        if backward {
+            // Geri seek rodio/symphonia'da sessizce başarısız olabiliyor:
+            // doğrudan yeniden yükle-ileri-sar yolunu kullan (tick/play telafi eder)
+            self.pending_reload = Some(pos);
+            return;
+        }
         let ok = match &self.sink {
-            Some(s) => s.try_seek(Duration::from_secs_f64(pos)).is_ok(),
+            Some(s) => s.try_seek(Duration::from_secs_f64(pos)).is_ok() && !s.empty(),
             None => false,
         };
         if ok {
-            self.position = pos;
+            self.pending_reload = None;
+        } else {
+            self.pending_reload = Some(pos);
         }
     }
 
@@ -144,29 +178,36 @@ impl Player {
     }
 
     pub fn tick(&mut self, range: Option<(f64, f64)>, loop_whole: bool, locked: bool) {
-        if !self.playing || locked {
+        if locked {
             return;
         }
-        let pos = match &self.sink {
-            Some(s) => s.get_pos().as_secs_f64(),
+        // Başarısız seek telafisi (sürükleme bitince tek seferlik)
+        if let Some(t) = self.pending_reload.take() {
+            self.reload_from(t);
+            return;
+        }
+        if !self.playing {
+            return;
+        }
+        let (pos, empty) = match &self.sink {
+            Some(s) => (s.get_pos().as_secs_f64(), s.empty()),
             None => return,
         };
         self.position = pos;
         // Seçili aralık döngüsü (HTML: Loop düğmesinden bağımsız)
         if let Some((a, b)) = range {
             if b > a && pos >= b {
-                if !self.seek_ok(a) {
-                    self.reload_and_play_from(a);
-                }
+                self.seek(a);
                 return;
             }
         }
-        if self.duration > 0.0 && pos >= self.duration {
+        // Bitiş: get_pos() tam süreye ulaşmayabilir; empty() ile de yakala
+        let at_end = empty || (self.duration > 0.0 && pos >= self.duration - 0.2);
+        if at_end {
             if loop_whole {
-                if !self.seek_ok(0.0) {
-                    self.reload_and_play_from(0.0);
-                }
+                self.reload_from(0.0);
             } else {
+                self.ended = true;
                 self.playing = false;
                 self.position = self.duration;
                 if let Some(s) = &self.sink {
@@ -176,10 +217,16 @@ impl Player {
         }
     }
 
-    fn reload_and_play_from(&mut self, target: f64) {
-        if let Some(p) = self.path.clone() {
-            if self.load(&p).is_ok() {
-                self.seek_ok(target);
+    fn reload_from(&mut self, target: f64) {
+        let was_playing = self.playing;
+        let Some(p) = self.path.clone() else { return };
+        if self.load(&p).is_ok() {
+            if !self.seek_ok(target) {
+                // Taze decoder'da ileri seek de tutmazsa atlayarak yükle
+                let _ = self.load_at(&p, target);
+            }
+            self.position = target.clamp(0.0, self.duration.max(0.0));
+            if was_playing {
                 self.play();
             }
         }
