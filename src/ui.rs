@@ -74,6 +74,7 @@ pub struct App {
     preview_dur: f64,
     preview_audio: Option<std::sync::Arc<Vec<u8>>>,
     preview_pos: f64,
+    preview_eq: [f64; 5],
     clipboard: Vec<f32>,
     clipboard_sr: u32,
     undo_stack: Vec<EditUndo>,
@@ -605,6 +606,7 @@ impl App {
             preview_dur: 0.0,
             preview_audio: None,
             preview_pos: 0.0,
+            preview_eq: [0.0; 5],
             clipboard: Vec::new(),
             clipboard_sr: 0,
             undo_stack: Vec::new(),
@@ -703,6 +705,7 @@ impl App {
         self.preview_dur = 0.0;
         self.preview_audio = None;
         self.preview_pos = 0.0;
+        self.preview_eq = [0.0; 5];
         self.player.set_eq(self.eq, true);
         self.zoom = 1.0;
         self.view_start = 0.0;
@@ -1698,6 +1701,7 @@ impl App {
             }
         };
         let params = self.enhance_params(mute_a, mute_b);
+        self.preview_eq = self.eq;
         self.set_status(
             self.t("Önizleme işleniyor...", "Preview processing...").to_string(),
             StatusKind::Busy,
@@ -1752,6 +1756,34 @@ impl App {
         }
     }
 
+    fn unique_dest(&self, dir: &Path, suggested: &str) -> PathBuf {
+        let mut cand = dir.join(suggested);
+        if cand.exists() {
+            let stem = Path::new(suggested)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| suggested.to_string());
+            let ext = Path::new(suggested)
+                .extension()
+                .map(|e| e.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mut n = 1;
+            loop {
+                let name = if ext.is_empty() {
+                    format!("{} ({})", stem, n)
+                } else {
+                    format!("{} ({}).{}", stem, n, ext)
+                };
+                cand = dir.join(name);
+                if !cand.exists() {
+                    break;
+                }
+                n += 1;
+            }
+        }
+        cand
+    }
+
     fn pick_save_dialog(&self, suggested: &str) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .set_file_name(suggested)
@@ -1771,31 +1803,7 @@ impl App {
             self.pick_save_dialog(&suggested)
         } else if let Some(dir) = &self.save_dir {
             // Üzerine yazma: aynı ad varsa (1), (2)... ekle
-            let mut cand = dir.join(&suggested);
-            if cand.exists() {
-                let stem = Path::new(&suggested)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| suggested.clone());
-                let ext = Path::new(&suggested)
-                    .extension()
-                    .map(|e| e.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                let mut n = 1;
-                loop {
-                    let name = if ext.is_empty() {
-                        format!("{} ({})", stem, n)
-                    } else {
-                        format!("{} ({}).{}", stem, n, ext)
-                    };
-                    cand = dir.join(name);
-                    if !cand.exists() {
-                        break;
-                    }
-                    n += 1;
-                }
-            }
-            Some(cand)
+            Some(self.unique_dest(dir, &suggested))
         } else {
             self.pick_save_dialog(&suggested)
         };
@@ -1852,6 +1860,69 @@ impl App {
                     format!(
                         "{}: {}",
                         self.t("Kaydedildi", "Saved"),
+                        dest.to_string_lossy()
+                    ),
+                    StatusKind::Ok,
+                );
+            }
+            Err(e) => self.set_status(e.to_string(), StatusKind::Err),
+        }
+    }
+
+    fn save_preview(&mut self, force_dialog: bool) {
+        let Some(audio) = self.preview_audio.clone() else {
+            return;
+        };
+        let stem = Path::new(&self.file_name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "preview".to_string());
+        let suggested = format!("{}-preview.wav", stem);
+        let dest_opt = if force_dialog {
+            self.pick_save_dialog(&suggested)
+        } else if let Some(dir) = &self.save_dir {
+            Some(self.unique_dest(dir, &suggested))
+        } else {
+            self.pick_save_dialog(&suggested)
+        };
+        let Some(dest) = dest_opt else { return };
+        // Sonradan değişen EQ/boost farkı önizleme sesine işlenir
+        let needs_delta =
+            (0..5).any(|i| (self.eq[i] - self.preview_eq[i]).abs() > 0.01);
+        let needs_boost = self.boost_db.abs() > 0.01;
+        let rendered: Option<Vec<u8>> = if needs_delta || needs_boost {
+            crate::engine::decode_mono(&audio).ok().and_then(|(mut samples, sr)| {
+                if sr == 0 {
+                    return None;
+                }
+                if needs_delta {
+                    let deltas: [f64; 5] =
+                        std::array::from_fn(|i| self.eq[i] - self.preview_eq[i]);
+                    crate::engine::apply_eq_delta(&mut samples, sr, &deltas);
+                }
+                if needs_boost {
+                    crate::engine::apply_boost(&mut samples, sr, self.boost_db);
+                }
+                Some(crate::engine::encode_wav_pcm16(&samples, sr))
+            })
+        } else {
+            None
+        };
+        let result = match &rendered {
+            Some(bytes) => std::fs::write(&dest, bytes),
+            None => std::fs::write(&dest, &*audio),
+        };
+        match result {
+            Ok(_) => {
+                if let Some(parent) = dest.parent() {
+                    self.save_dir = Some(parent.to_path_buf());
+                    save_setting("save_dir.txt", &parent.to_string_lossy());
+                }
+                self.set_status(
+                    format!(
+                        "{}: {}",
+                        self.t("Önizleme kaydedildi", "Preview saved"),
                         dest.to_string_lossy()
                     ),
                     StatusKind::Ok,
@@ -2286,8 +2357,8 @@ impl App {
             )
         };
 
+        // Çizgi ilk/son noktada biter: kenarlara düz uzantı yok
         let mut sampled: Vec<Pos2> = Vec::new();
-        sampled.push(Pos2::new(rect.left(), points[0].y));
         for seg in 0usize..4 {
             let p0 = points[seg.saturating_sub(1)];
             let p1 = points[seg];
@@ -2298,7 +2369,6 @@ impl App {
             }
         }
         sampled.push(points[4]);
-        sampled.push(Pos2::new(rect.right(), points[4].y));
 
         for pair in sampled.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -3049,6 +3119,48 @@ impl eframe::App for App {
                     }
                 }
 
+                // Önizleme hazırsa altında kaydet satırı (yalnız önizleme varken)
+                if self.preview_audio.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let w = (ui.available_width() - 46.0 - 8.0).max(80.0);
+                        if text_button(
+                            ui,
+                            Vec2::new(w, 40.0),
+                            6,
+                            self.t("Önizlemeyi Kaydet", "Save Preview"),
+                            col((26, 31, 34)),
+                            col((43, 42, 39)),
+                            col((74, 85, 90)),
+                            col(C_ORANGE),
+                            col((213, 220, 223)),
+                            col(C_ORANGE),
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            self.save_preview(false);
+                        }
+                        if text_button(
+                            ui,
+                            Vec2::new(46.0, 40.0),
+                            6,
+                            "…",
+                            col((26, 31, 34)),
+                            col((43, 42, 39)),
+                            col((74, 85, 90)),
+                            col(C_ORANGE),
+                            col((213, 220, 223)),
+                            col(C_ORANGE),
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            self.save_preview(true);
+                        }
+                    });
+                }
+
                 // .save-row (yalnız çıktı varken): Kaydet + …
                 if self.output_path.is_some() {
                     ui.horizontal(|ui| {
@@ -3421,6 +3533,18 @@ impl eframe::App for App {
                                             self.preset_name(pr),
                                             FontId::new(12.0, FontFamily::Proportional),
                                             name_col,
+                                        );
+                                        let engine_label = match pr.engine {
+                                            "resemble" => "Resemble",
+                                            "dpdfnet" => "DPDFNet",
+                                            _ => "DeepFilterNet",
+                                        };
+                                        p2.text(
+                                            Pos2::new(row_rect.right() - 12.0, row_rect.center().y),
+                                            Align2::RIGHT_CENTER,
+                                            engine_label,
+                                            FontId::new(10.0, FontFamily::Proportional),
+                                            Color32::from_rgb(127, 138, 144),
                                         );
                                         if row_resp.clicked() {
                                             chosen = Some(i);
