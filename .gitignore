@@ -17,7 +17,6 @@ Thumbs.db
 
 # Model önbellekleri (kullanılmıyor veya ilk kullanımda iner)
 .cache/
-models_sgmse/
 checkpoints/
 models/
 

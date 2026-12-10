@@ -118,8 +118,8 @@ pub fn presets() -> Vec<Preset> {
             0.0,
             6.0,
             Tier::Orange,
-            "Örnek sesi baz alır: tam güç + post-filter + 80 Hz dip kes + normalize. Duraklamalar neredeyse sessiz.",
-            "Based on the reference sample: full power + post-filter + 80 Hz highpass + normalize. Pauses are almost silent.",
+            "Örnek sesi baz alır: tam güç + post-filter + 80 Hz dip kes. Duraklamalar neredeyse sessiz.",
+            "Based on the reference sample: full power + post-filter + 80 Hz highpass. Pauses are almost silent.",
         ),
         p(
             "df_max",

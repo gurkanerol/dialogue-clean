@@ -668,8 +668,8 @@ impl App {
         if !ok {
             self.set_status(
                 self.t(
-                    "FFmpeg veya model bulunamadı. server.mjs içindeki yolları kontrol edin.",
-                    "FFmpeg or model not found. Check the paths in server.mjs.",
+                    "Motor bulunamadı; uygulamanın tek dosya hâlinde olduğundan emin olun.",
+                    "Engine not found; make sure the app is the single-file build.",
                 )
                 .to_string(),
                 StatusKind::Err,
