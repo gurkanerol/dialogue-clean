@@ -247,6 +247,72 @@ fn draw_upload_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Col
     }
 }
 
+fn draw_dashed_rounded_rect(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    stroke: Stroke,
+    dash: f32,
+    gap: f32,
+) {
+    // Yuvarlak köşeli dikdörtgenin çevresini örnekleyip kesikli çizgiyi köşelerden de geçir
+    let rect = rect.shrink(0.5);
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+    let (l, t, rt, b) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+    let mut pts: Vec<Pos2> = Vec::new();
+    let step = 2.0f32;
+    let mut push_line = |pts: &mut Vec<Pos2>, from: Pos2, to: Pos2| {
+        let len = from.distance(to);
+        let n = (len / step).ceil().max(1.0) as usize;
+        for i in 1..=n {
+            let f = i as f32 / n as f32;
+            pts.push(from + (to - from) * f);
+        }
+    };
+    let mut push_arc = |pts: &mut Vec<Pos2>, center: Pos2, a0: f32, a1: f32| {
+        let sweep = (a1 - a0).abs();
+        let n = ((sweep.to_radians() * r) / step).ceil().max(1.0) as usize;
+        for i in 1..=n {
+            let a = a0 + (a1 - a0) * (i as f32 / n as f32);
+            pts.push(center + Vec2::new(a.cos() * r, a.sin() * r));
+        }
+    };
+    pts.push(Pos2::new(l + r, t));
+    push_line(&mut pts, Pos2::new(l + r, t), Pos2::new(rt - r, t));
+    push_arc(&mut pts, Pos2::new(rt - r, t + r), -90.0, 0.0);
+    push_line(&mut pts, Pos2::new(rt, t + r), Pos2::new(rt, b - r));
+    push_arc(&mut pts, Pos2::new(rt - r, b - r), 0.0, 90.0);
+    push_line(&mut pts, Pos2::new(rt - r, b), Pos2::new(l + r, b));
+    push_arc(&mut pts, Pos2::new(l + r, b - r), 90.0, 180.0);
+    push_line(&mut pts, Pos2::new(l, b - r), Pos2::new(l, t + r));
+    push_arc(&mut pts, Pos2::new(l + r, t + r), 180.0, 270.0);
+
+    let mut in_dash = true;
+    let mut left = dash;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let seg_len = a.distance(b);
+        if seg_len < 0.01 {
+            continue;
+        }
+        let mut done = 0.0f32;
+        while done < seg_len {
+            let take = left.min(seg_len - done);
+            if in_dash && take > 0.01 {
+                let s = a + (b - a) * (done / seg_len);
+                let e = a + (b - a) * ((done + take) / seg_len);
+                painter.line_segment([s, e], stroke);
+            }
+            done += take;
+            left -= take;
+            if left <= 0.01 {
+                in_dash = !in_dash;
+                left = if in_dash { dash } else { gap };
+            }
+        }
+    }
+}
+
 fn icon_button(
     ui: &mut Ui,
     size: Vec2,
@@ -1488,7 +1554,7 @@ impl eframe::App for App {
                 ui.horizontal(|ui| {
                     // Sürükleme alanı: başlığın sol yarısı (logo + boşluk)
                     let (drag_rect, drag_resp) = ui.allocate_exact_size(
-                        Vec2::new((ui.available_width() * 0.55).max(220.0), 38.0),
+                        Vec2::new((ui.available_width() - 204.0).max(220.0), 38.0),
                         Sense::click_and_drag(),
                     );
                     if drag_resp.drag_started() {
@@ -2109,34 +2175,15 @@ impl eframe::App for App {
                     } else {
                         col((74, 85, 90))
                     };
-                    let st = Stroke::new(1.0, dash_col);
-                    let inset = 10.0;
-                    let dash = 7.0;
-                    let step = 12.0;
-                    let mut x = dz_rect.left() + inset;
-                    while x + dash <= dz_rect.right() - inset {
-                        p.line_segment(
-                            [Pos2::new(x, dz_rect.top() + 0.5), Pos2::new(x + dash, dz_rect.top() + 0.5)],
-                            st,
-                        );
-                        p.line_segment(
-                            [Pos2::new(x, dz_rect.bottom() - 0.5), Pos2::new(x + dash, dz_rect.bottom() - 0.5)],
-                            st,
-                        );
-                        x += step;
-                    }
-                    let mut y = dz_rect.top() + inset;
-                    while y + dash <= dz_rect.bottom() - inset {
-                        p.line_segment(
-                            [Pos2::new(dz_rect.left() + 0.5, y), Pos2::new(dz_rect.left() + 0.5, y + dash)],
-                            st,
-                        );
-                        p.line_segment(
-                            [Pos2::new(dz_rect.right() - 0.5, y), Pos2::new(dz_rect.right() - 0.5, y + dash)],
-                            st,
-                        );
-                        y += step;
-                    }
+                    // Kesikli çerçeve yuvarlak köşeleri de takip eder (maskesiz, doğrudan radüs)
+                    draw_dashed_rounded_rect(
+                        &p,
+                        dz_rect,
+                        8.0,
+                        Stroke::new(1.0, dash_col),
+                        7.0,
+                        5.0,
+                    );
                     if dragging_file {
                         p.rect_stroke(
                             dz_rect.shrink(2.0),
