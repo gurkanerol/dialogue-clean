@@ -926,6 +926,12 @@ impl App {
         }
     }
 
+    fn apply_player_volume(&mut self) {
+        // Canlı kazanç: kullanıcı sesi × boost (motor sonrası, önizlemede de geçerli)
+        let g = (self.volume as f64 / 100.0) * 10f64.powf(self.boost_db / 20.0);
+        self.player.set_volume(g);
+    }
+
     fn seek_status(&mut self, t: f64) {
         self.set_status(
             format!(
@@ -1477,7 +1483,6 @@ impl App {
             .map(|g| g.to_string())
             .collect::<Vec<_>>()
             .join(",");
-        let boost_gain = 10f64.powf(self.boost_db / 20.0);
         json!({
             "engine": preset.engine,
             "mix": mix,
@@ -1485,7 +1490,7 @@ impl App {
             "lowpass": 0,
             "normalize": false,
             "loudnorm_i": -16.0,
-            "output_gain": (self.voice as f64 / 100.0) * boost_gain,
+            "output_gain": self.voice as f64 / 100.0,
             "format": "wav",
             "df_postfilter": preset.df_postfilter,
             "df_atten": preset.df_atten,
@@ -1749,9 +1754,10 @@ impl App {
             self.pick_save_dialog(&suggested)
         };
         let Some(dest) = dest_opt else { return };
-        // Düzenleme/EQ farkı varsa kayıt anında raya işle; yoksa dosyayı kopyala
+        // Düzenleme/EQ/boost farkı varsa kayıt anında raya işle; yoksa dosyayı kopyala
         let needs_delta = (0..5).any(|i| (self.eq[i] - self.baked_eq[i]).abs() > 0.01);
-        let rendered: Option<Vec<u8>> = if needs_delta {
+        let needs_boost = self.boost_db.abs() > 0.01;
+        let rendered: Option<Vec<u8>> = if needs_delta || needs_boost {
             let base: Option<(Vec<f32>, u32)> = if self.out_dirty {
                 match &self.out_samples {
                     Some(s) => Some((s.clone(), self.out_sr)),
@@ -1767,9 +1773,14 @@ impl App {
                 if sr == 0 {
                     return None;
                 }
-                let deltas: [f64; 5] =
-                    std::array::from_fn(|i| self.eq[i] - self.baked_eq[i]);
-                crate::engine::apply_eq_delta(&mut samples, sr, &deltas);
+                if needs_delta {
+                    let deltas: [f64; 5] =
+                        std::array::from_fn(|i| self.eq[i] - self.baked_eq[i]);
+                    crate::engine::apply_eq_delta(&mut samples, sr, &deltas);
+                }
+                if needs_boost {
+                    crate::engine::apply_boost(&mut samples, sr, self.boost_db);
+                }
                 Some(crate::engine::encode_wav_pcm16(&samples, sr))
             })
         } else {
@@ -2079,7 +2090,9 @@ impl App {
                     continue;
                 }
                 let x = rect.left() + ((t - vs) / vis) as f32 * rect.width();
-                let h = (*peak).clamp(0.01, 1.0) * half;
+                // Boost görünümde de izle büyütür (kayda giren kazancın aynısı)
+                let disp_gain = 10f64.powf(self.boost_db / 20.0) as f32;
+                let h = (*peak * disp_gain).clamp(0.01, 1.0) * half;
                 painter.line_segment(
                     [Pos2::new(x, mid - h), Pos2::new(x, mid + h)],
                     Stroke::new(width_px, color),
@@ -3385,6 +3398,7 @@ impl eframe::App for App {
                                 let (_r, changed) = custom_slider(ui, &mut self.boost_db, -10.0, 18.0, 110.0, 12.0, true);
                                 if changed {
                                     self.boost_db = (self.boost_db * 2.0).round() / 2.0;
+                                    self.apply_player_volume();
                                 }
                                 time_label(ui, &format!("{:+.1} dB", self.boost_db), 56.0);
                             });
@@ -3446,7 +3460,7 @@ impl eframe::App for App {
                 let (_vol_resp, vol_changed) = custom_slider(ui, &mut vol, 0.0, 100.0, 96.0, 12.0, false);
                 if vol_changed {
                     self.volume = vol as f32;
-                    self.player.set_volume(vol / 100.0);
+                    self.apply_player_volume();
                 }
                 // .sbtn.loop-btn / .active-s
                 let loop_active = self.loop_enabled;
