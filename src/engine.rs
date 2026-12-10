@@ -493,17 +493,14 @@ fn apply_loudnorm(buf: &mut [f32], sr: u32, target_i: f64) {
     for s in buf.iter_mut() {
         *s = (*s as f64 * gain) as f32;
     }
-    // True-peak sınırı (-1.5 dBTP): yalnızca aşan yerleri yumuşakça kıs (loudness korunur)
+    // True-peak sınırı (-1.5 dBTP): aşarsa tüm dosyayı orantılı kıs
+    let peak = buf.iter().fold(0.0f32, |m, x| m.max(x.abs())) as f64;
     let limit = 10f64.powf(-1.5 / 20.0);
-    let a_atk = (-1.0f64 / (0.001 * sr as f64)).exp();
-    let a_rel = (-1.0f64 / (0.100 * sr as f64)).exp();
-    let mut g = 1.0f64;
-    for s in buf.iter_mut() {
-        let x = *s as f64;
-        let target = if x.abs() > limit { limit / x.abs() } else { 1.0 };
-        let a = if target < g { a_atk } else { a_rel };
-        g += (1.0 - a) * (target - g);
-        *s = (x * g) as f32;
+    if peak > limit && peak > 0.0 {
+        let scale = (limit / peak) as f32;
+        for s in buf.iter_mut() {
+            *s *= scale;
+        }
     }
 }
 
