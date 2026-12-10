@@ -1834,28 +1834,14 @@ impl App {
             }
         };
 
+        // Her sekme yalnız kendi sinyalini gösterir (gölge/referans dalga yok);
+        // giriş ve çıkış düzenlemeleri birbirinden bağımsızdır
         match self.active_tab {
             Tab::Input => {
                 draw_peaks(&self.input_peaks, Color32::from_rgb(127, 211, 166), 1.4);
-                if !self.output_peaks.is_empty() {
-                    draw_peaks(
-                        &self.output_peaks,
-                        Color32::from_rgba_unmultiplied(240, 163, 90, 110),
-                        1.0,
-                    );
-                }
             }
             Tab::Output => {
-                if !self.output_peaks.is_empty() {
-                    draw_peaks(&self.output_peaks, Color32::from_rgb(127, 211, 166), 1.4);
-                    draw_peaks(
-                        &self.input_peaks,
-                        Color32::from_rgba_unmultiplied(143, 163, 154, 70),
-                        1.0,
-                    );
-                } else {
-                    draw_peaks(&self.input_peaks, Color32::from_rgba_unmultiplied(143, 163, 154, 120), 1.2);
-                }
+                draw_peaks(&self.output_peaks, Color32::from_rgb(127, 211, 166), 1.4);
             }
             Tab::Info => {}
         }
