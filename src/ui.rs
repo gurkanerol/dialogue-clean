@@ -70,6 +70,8 @@ pub struct App {
     out_dirty: bool,
     out_bytes: Option<std::sync::Arc<Vec<u8>>>,
     baked_eq: [f64; 5],
+    preview_peaks: Option<Vec<f32>>,
+    preview_dur: f64,
     clipboard: Vec<f32>,
     clipboard_sr: u32,
     undo_stack: Vec<EditUndo>,
@@ -597,6 +599,8 @@ impl App {
             out_dirty: false,
             out_bytes: None,
             baked_eq: [0.0; 5],
+            preview_peaks: None,
+            preview_dur: 0.0,
             clipboard: Vec::new(),
             clipboard_sr: 0,
             undo_stack: Vec::new(),
@@ -691,6 +695,8 @@ impl App {
         self.seek_dragging = false;
         self.eq = [0.0; 5];
         self.baked_eq = [0.0; 5];
+        self.preview_peaks = None;
+        self.preview_dur = 0.0;
         self.player.set_eq(self.eq, true);
         self.zoom = 1.0;
         self.view_start = 0.0;
@@ -797,6 +803,7 @@ impl App {
 
     fn active_duration(&self) -> f64 {
         match self.active_tab {
+            Tab::Output if self.preview_peaks.is_some() => self.preview_dur,
             Tab::Output if self.output_duration > 0.0 => self.output_duration,
             _ => self.input_duration,
         }
@@ -820,6 +827,8 @@ impl App {
         self.out_dirty = false;
         self.out_bytes = None;
         self.baked_eq = [0.0; 5];
+        self.preview_peaks = None;
+        self.preview_dur = 0.0;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.zoom = 1.0;
@@ -1313,6 +1322,7 @@ impl App {
         if tab == self.active_tab {
             return;
         }
+        self.preview_peaks = None;
         let was_playing = self.player.is_playing();
         let pos = self.player.position;
         self.active_tab = tab;
@@ -1574,6 +1584,7 @@ impl App {
         if self.busy || self.preview_rx.is_some() {
             return;
         }
+        self.preview_peaks = None;
         let dur = self.input_duration;
         if dur <= 0.0 {
             self.set_status(
@@ -1662,6 +1673,12 @@ impl App {
             Ok(Ok(out)) => {
                 self.preview_rx = None;
                 self.busy = false;
+                // Önizleme parçası Clean Output sekmesinde gösterilir
+                if let Ok((mono, sr)) = engine::decode_mono(&out.data) {
+                    self.preview_dur = mono.len() as f64 / sr.max(1) as f64;
+                    self.preview_peaks = Some(compute_peaks(&mono, 3600));
+                }
+                self.active_tab = Tab::Output;
                 self.player.set_eq(self.eq, true);
                 if self.player.load_bytes(out.data).is_ok() {
                     self.player.play();
@@ -2074,17 +2091,27 @@ impl App {
                 draw_peaks(&self.input_peaks, Color32::from_rgb(127, 211, 166), 1.4);
             }
             Tab::Output => {
-                draw_peaks(&self.output_peaks, Color32::from_rgb(127, 211, 166), 1.4);
+                let peaks = self.preview_peaks.as_ref().unwrap_or(&self.output_peaks);
+                draw_peaks(peaks, Color32::from_rgb(127, 211, 166), 1.4);
             }
             Tab::Info => {}
         }
 
         if let Some((a, b)) = self.range_sel {
             if duration > 0.0 && b > a {
+                let preview_full = self.active_tab == Tab::Output && self.preview_peaks.is_some();
                 let (vs, ve) = self.view_range();
                 let vis = (ve - vs).max(1e-9);
-                let x1 = rect.left() + ((a - vs) / vis) as f32 * rect.width();
-                let x2 = rect.left() + ((b - vs) / vis) as f32 * rect.width();
+                let x1 = if preview_full {
+                    rect.left()
+                } else {
+                    rect.left() + ((a - vs) / vis) as f32 * rect.width()
+                };
+                let x2 = if preview_full {
+                    rect.right()
+                } else {
+                    rect.left() + ((b - vs) / vis) as f32 * rect.width()
+                };
                 painter.rect_filled(
                     Rect::from_two_pos(Pos2::new(x1, rect.top()), Pos2::new(x2, rect.bottom())),
                     CornerRadius::ZERO,
