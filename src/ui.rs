@@ -526,10 +526,7 @@ fn time_label(ui: &mut Ui, text: &str, width: f32) -> egui::Response {
 
 impl App {
     pub fn new() -> Self {
-        let lang = match load_setting("lang.txt").as_deref() {
-            Some("en") => Lang::En,
-            _ => Lang::Tr,
-        };
+        let lang = Lang::En; // uygulama yalnızca İngilizce
         let presets = presets();
         let preset_idx = presets
             .iter()
@@ -1572,8 +1569,8 @@ impl App {
 
         // EQ nokta konumları (etkileşim + çizim aynı koordinatları kullanır)
         let eq_points: Vec<Pos2> = if self.active_tab != Tab::Info {
-            let mid = rect.center().y;
-            let amp = rect.height() * 0.35;
+            let mid = rect.top() + rect.height() * 0.25;
+            let amp = rect.height() * 0.16;
             engine::EQ_FREQS
                 .iter()
                 .enumerate()
@@ -1685,8 +1682,8 @@ impl App {
                         if let Some(idx) = hit {
                             self.dragging_eq = Some(idx);
                             self.push_undo(EditUndo::Eq { before: self.eq });
-                            let mid = rect.center().y;
-                            let amp = rect.height() * 0.35;
+                            let mid = rect.top() + rect.height() * 0.25;
+                            let amp = rect.height() * 0.16;
                             let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
                             self.eq[idx] = g as f64;
                         } else if duration > 0.0 {
@@ -1708,8 +1705,8 @@ impl App {
         if response.dragged() {
             if let Some(pos) = pointer {
                 if let Some(idx) = self.dragging_eq {
-                    let mid = rect.center().y;
-                    let amp = rect.height() * 0.35;
+                    let mid = rect.top() + rect.height() * 0.25;
+                    let amp = rect.height() * 0.16;
                     let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
                     self.eq[idx] = g as f64;
                 } else if let Some(anchor) = self.range_anchor {
@@ -1757,7 +1754,7 @@ impl App {
         // Zaman etiketleri HTML'deki gibi ekranın alt satırında (0:00 / orta / son);
         // dikey bölmeler dekoratif ızgaradan gelir.
 
-        let mid = rect.center().y;
+        let mid = rect.top() + rect.height() * 0.25;
         painter.line_segment(
             [Pos2::new(rect.left(), mid), Pos2::new(rect.right(), mid)],
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
@@ -1767,7 +1764,7 @@ impl App {
             if peaks.is_empty() || duration <= 0.0 {
                 return;
             }
-            let half = rect.height() * 0.44;
+            let half = rect.height() * 0.20;
             let (vs, ve) = self.view_range();
             let vis = (ve - vs).max(1e-9);
             for (i, peak) in peaks.iter().enumerate() {
@@ -1845,7 +1842,7 @@ impl App {
         if points.len() != 5 {
             return;
         }
-        let mid = rect.center().y;
+        let mid = rect.top() + rect.height() * 0.25;
         let colors = [
             Color32::from_rgb(126, 182, 230),
             Color32::from_rgb(127, 211, 166),
@@ -2079,8 +2076,9 @@ impl App {
         let c = rect.center();
         let icon_color = Color32::from_rgba_unmultiplied(127, 211, 166, 90);
         let cx = c.x;
-        // HTML .screen-empty: 54px upload SVG ikonu, metnin üstünde
-        draw_upload_icon(painter, Pos2::new(cx, c.y - 64.0), 54.0, icon_color, 3.0);
+        // İkon + metin EQ çizgisinin (üst dilim merkezi) altına, çakışmayacak şekilde
+        let icon_cy = rect.top() + rect.height() * 0.40;
+        draw_upload_icon(painter, Pos2::new(cx, icon_cy), 54.0, icon_color, 3.0);
         let lines: Vec<&str> = match self.lang {
             Lang::En => vec![
                 "Select an audio file. The input waveform will appear here; compare the",
@@ -2093,7 +2091,7 @@ impl App {
         };
         for (i, line) in lines.iter().enumerate() {
             painter.text(
-                Pos2::new(cx, c.y - 26.0 + i as f32 * 18.0),
+                Pos2::new(cx, icon_cy + 52.0 + i as f32 * 18.0),
                 Align2::CENTER_CENTER,
                 *line,
                 FontId::new(12.0, FontFamily::Proportional),
@@ -2281,7 +2279,7 @@ impl eframe::App for App {
                 ui.horizontal(|ui| {
                     // Sürükleme alanı: başlığın sol yarısı (logo + boşluk)
                     let (drag_rect, drag_resp) = ui.allocate_exact_size(
-                        Vec2::new((ui.available_width() - 204.0).max(220.0), 38.0),
+                        Vec2::new((ui.available_width() - 150.0).max(220.0), 38.0),
                         Sense::click_and_drag(),
                     );
                     if drag_resp.drag_started() {
@@ -2373,17 +2371,6 @@ impl eframe::App for App {
                                 .iter()
                                 .position(|p| p.id == "df_voice_clean")
                                 .unwrap_or(0);
-                            self.apply_preset(idx);
-                        }
-                        let label = if self.lang == Lang::En { "TR".to_string() } else { "EN".to_string() };
-                        let lang_btn = egui::Button::new(egui::RichText::new(label).strong().size(11.0))
-                            .fill(col((26, 30, 32)))
-                            .stroke(Stroke::new(1.0, col((58, 64, 68))))
-                            .corner_radius(CornerRadius::same(5));
-                        if ui.add_sized([30.0, 30.0], lang_btn).clicked() {
-                            self.lang = self.lang.other();
-                            save_setting("lang.txt", self.lang.code());
-                            let idx = self.preset_idx;
                             self.apply_preset(idx);
                         }
                     });
@@ -2902,14 +2889,12 @@ impl eframe::App for App {
                     } else {
                         col((74, 85, 90))
                     };
-                    // Kesikli çerçeve yuvarlak köşeleri de takip eder (maskesiz, doğrudan radüs)
-                    draw_dashed_rounded_rect(
-                        &p,
+                    // Düz çerçeve, doğrudan radüslü (köşe taşması yok)
+                    p.rect_stroke(
                         dz_rect,
-                        8.0,
+                        CornerRadius::same(8),
                         Stroke::new(1.0, dash_col),
-                        7.0,
-                        5.0,
+                        egui::StrokeKind::Inside,
                     );
                     if dragging_file {
                         p.rect_stroke(
