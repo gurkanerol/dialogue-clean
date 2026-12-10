@@ -1604,11 +1604,9 @@ impl App {
             self.file_name.clone()
         };
         self.baked_eq = self.eq;
-        let (mute_a, mute_b) = match self.range_sel {
-            Some((a, b)) if b > a => (a, b),
-            _ => (-1.0, -1.0),
-        };
-        let params = self.enhance_params(mute_a, mute_b);
+        // Seçili aralık temizlikte sessize alınmaz: seçim önizleme/döngü içindir,
+        // Clean Audio tüm dosyayı temizler
+        let params = self.enhance_params(-1.0, -1.0);
         let engine_name = match preset.engine {
             "resemble" => "Resemble Enhance",
             "dpdfnet" => "DPDFNet",
@@ -2755,14 +2753,14 @@ impl App {
             Some((a, b)) if b > a => {
                 if self.lang == Lang::En {
                     format!(
-                        "Range: {} - {} ({:.1} s) · muted in cleanup",
+                        "Range: {} - {} ({:.1} s)",
                         fmt_mmss_tenth(a),
                         fmt_mmss_tenth(b),
                         b - a
                     )
                 } else {
                     format!(
-                        "Aralık: {} - {} ({:.1} sn) · temizlikte sessiz",
+                        "Aralık: {} - {} ({:.1} sn)",
                         fmt_mmss_tenth(a),
                         fmt_mmss_tenth(b),
                         b - a
