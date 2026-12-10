@@ -73,36 +73,7 @@ fn find_in_path(prog: &str) -> Option<PathBuf> {
     None
 }
 
-pub fn ffmpeg_path() -> Option<PathBuf> {
-    if let Ok(v) = std::env::var("FFMPEG") {
-        if !v.trim().is_empty() {
-            return Some(PathBuf::from(v));
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let p = dir.join(if cfg!(target_os = "windows") { "dialogue-ffmpeg.exe" } else { "dialogue-ffmpeg" });
-            if p.exists() {
-                return Some(p);
-            }
-        }
-    }
-    if let Some(p) = find_file("binaries/dialogue-ffmpeg.exe") {
-        return Some(p);
-    }
-    if let Some(p) = find_file("dialogue-ffmpeg.exe") {
-        return Some(p);
-    }
-    if let Some(p) = find_in_path(if cfg!(target_os = "windows") { "ffmpeg.exe" } else { "ffmpeg" }) {
-        return Some(p);
-    }
-    let mut cands: Vec<PathBuf> = Vec::new();
-    if let Ok(up) = std::env::var("USERPROFILE") {
-        cands.push(PathBuf::from(up).join("AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-9.1-full_build/bin/ffmpeg.exe"));
-    }
-    cands.push(PathBuf::from(r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"));
-    cands.into_iter().find(|p| p.exists())
-}
+// ffmpeg yok: decode/filtre/loudnorm Rust içinde yapılır (tek exe).
 
 fn python_candidates() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
@@ -219,25 +190,321 @@ fn get_bool(params: &Value, key: &str) -> bool {
     }
 }
 
-fn eq_filters(gains_str: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for (i, part) in gains_str.split(',').enumerate() {
-        if i >= EQ_FREQS.len() {
-            break;
+#[cfg(target_os = "windows")]
+static DF_BYTES: &[u8] = include_bytes!("../bin/deep-filter.exe");
+#[cfg(target_os = "macos")]
+static DF_BYTES: &[u8] = include_bytes!("../bin/deep-filter-macos-arm64");
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+static DF_BYTES: &[u8] = include_bytes!("../bin/deep-filter-linux-x64");
+
+fn df_bin_embedded() -> Result<PathBuf, String> {
+    if let Some(p) = df_bin() {
+        return Ok(p);
+    }
+    let dir = std::env::temp_dir().join("dialogue-clean");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = if cfg!(target_os = "windows") {
+        "deep-filter.exe"
+    } else {
+        "deep-filter"
+    };
+    let dest = dir.join(name);
+    let stale =
+        std::fs::metadata(&dest).map_or(true, |m| m.len() != DF_BYTES.len() as u64);
+    if stale {
+        std::fs::write(&dest, DF_BYTES).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                &dest,
+                std::fs::Permissions::from_mode(0o755),
+            );
         }
-        let v = clamp(part.trim().parse::<f64>().unwrap_or(0.0), -12.0, 12.0);
-        if v.abs() > 0.01 {
-            out.push(format!(
-                "equalizer=f={}:width_type=o:width=1:g={}",
-                EQ_FREQS[i] as i64, v
-            ));
+    }
+    Ok(dest)
+}
+
+const RESEMBLE_PY: &str = include_str!("../denoise_resemble.py");
+const DPDFNET_PY: &str = include_str!("../denoise_dpdfnet.py");
+const VENDOR_FILES: [(&str, &str); 5] = [
+    (
+        "vendor/deepspeed/__init__.py",
+        include_str!("../vendor/deepspeed/__init__.py"),
+    ),
+    (
+        "vendor/deepspeed/accelerator.py",
+        include_str!("../vendor/deepspeed/accelerator.py"),
+    ),
+    (
+        "vendor/deepspeed/runtime/__init__.py",
+        include_str!("../vendor/deepspeed/runtime/__init__.py"),
+    ),
+    (
+        "vendor/deepspeed/runtime/engine.py",
+        include_str!("../vendor/deepspeed/runtime/engine.py"),
+    ),
+    (
+        "vendor/deepspeed/runtime/utils.py",
+        include_str!("../vendor/deepspeed/runtime/utils.py"),
+    ),
+];
+
+fn py_script(name: &str, contents: &str) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("dialogue-clean").join("py");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for (rel, data) in VENDOR_FILES {
+        let p = dir.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
+        std::fs::write(&p, data).map_err(|e| e.to_string())?;
+    }
+    let dest = dir.join(name);
+    std::fs::write(&dest, contents).map_err(|e| e.to_string())?;
+    Ok(dest)
+}
+
+fn decode_to_mono(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
+    use rodio::{Decoder, Source};
+    let reader = std::io::Cursor::new(bytes.to_vec());
+    let decoder = Decoder::new(reader).map_err(|e| format!("ses çözülemedi: {}", e))?;
+    let sr = decoder.sample_rate().get();
+    let ch = decoder.channels().get().max(1) as usize;
+    let mut mono = Vec::new();
+    let mut sum = 0.0f32;
+    let mut n = 0usize;
+    for s in decoder {
+        sum += s;
+        n += 1;
+        if n == ch {
+            mono.push(sum / ch as f32);
+            sum = 0.0;
+            n = 0;
+        }
+    }
+    Ok((mono, sr))
+}
+
+fn resample_to(samples: &[f32], in_sr: u32, out_sr: u32) -> Vec<f32> {
+    if in_sr == out_sr || samples.is_empty() {
+        return samples.to_vec();
+    }
+    let ratio = out_sr as f64 / in_sr as f64;
+    let out_len = (samples.len() as f64 * ratio).round() as usize;
+    let cutoff = ratio.min(1.0);
+    let half = 16i64;
+    let mut out = Vec::with_capacity(out_len);
+    for i in 0..out_len {
+        let center = i as f64 / ratio;
+        let base = center.floor() as i64;
+        let mut acc = 0.0f64;
+        let mut wsum = 0.0f64;
+        for k in -half..=half {
+            let idx = base + k;
+            if idx < 0 || idx as usize >= samples.len() {
+                continue;
+            }
+            let d = (idx as f64 - center) * cutoff;
+            let sinc = if d.abs() < 1e-9 {
+                1.0
+            } else {
+                (std::f64::consts::PI * d).sin() / (std::f64::consts::PI * d)
+            };
+            let win = 0.5 + 0.5 * (std::f64::consts::PI * (d / half as f64)).cos();
+            let w = sinc * win;
+            acc += samples[idx as usize] as f64 * w;
+            wsum += w;
+        }
+        out.push(if wsum.abs() > 1e-12 {
+            (acc / wsum) as f32
+        } else {
+            0.0
+        });
     }
     out
 }
 
-fn loudnorm_filter(i: f64) -> String {
-    format!("loudnorm=I={}:TP=-1.5:LRA=11", clamp(i, -24.0, -8.0))
+fn decode_to_mono48k(bytes: &[u8]) -> Result<Vec<f32>, String> {
+    let (mono, sr) = decode_to_mono(bytes)?;
+    Ok(resample_to(&mono, sr, 48000))
+}
+
+fn decode_wav_file_mono48(path: &Path) -> Result<Vec<f32>, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    decode_to_mono48k(&bytes)
+}
+
+pub fn encode_wav_pcm16(samples: &[f32], sr: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&sr.to_le_bytes());
+    out.extend_from_slice(&(sr * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+struct Bq {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+fn bq_new(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Bq {
+    Bq {
+        b0: b0 / a0,
+        b1: b1 / a0,
+        b2: b2 / a0,
+        a1: a1 / a0,
+        a2: a2 / a0,
+        x1: 0.0,
+        x2: 0.0,
+        y1: 0.0,
+        y2: 0.0,
+    }
+}
+
+fn peaking_bq(freq: f64, gain_db: f64, q: f64, sr: f64) -> Bq {
+    let a = 10f64.powf(gain_db / 40.0);
+    let w0 = 2.0 * std::f64::consts::PI * freq / sr;
+    let alpha = w0.sin() / (2.0 * q);
+    bq_new(
+        1.0 + alpha * a,
+        -2.0 * w0.cos(),
+        1.0 - alpha * a,
+        1.0 + alpha / a,
+        -2.0 * w0.cos(),
+        1.0 - alpha / a,
+    )
+}
+
+fn highpass_bq(freq: f64, sr: f64) -> Bq {
+    let w0 = 2.0 * std::f64::consts::PI * freq / sr;
+    let alpha = w0.sin() / (2.0 * 0.7071);
+    let c = w0.cos();
+    bq_new(
+        (1.0 + c) / 2.0,
+        -(1.0 + c),
+        (1.0 + c) / 2.0,
+        1.0 + alpha,
+        -2.0 * c,
+        1.0 - alpha,
+    )
+}
+
+fn lowpass_bq(freq: f64, sr: f64) -> Bq {
+    let w0 = 2.0 * std::f64::consts::PI * freq / sr;
+    let alpha = w0.sin() / (2.0 * 0.7071);
+    let c = w0.cos();
+    bq_new(
+        (1.0 - c) / 2.0,
+        1.0 - c,
+        (1.0 - c) / 2.0,
+        1.0 + alpha,
+        -2.0 * c,
+        1.0 - alpha,
+    )
+}
+
+fn apply_bq(buf: &mut [f32], mut b: Bq) {
+    for s in buf.iter_mut() {
+        let x = *s as f64;
+        let y = b.b0 * x + b.b1 * b.x1 + b.b2 * b.x2 - b.a1 * b.y1 - b.a2 * b.y2;
+        b.x2 = b.x1;
+        b.x1 = x;
+        b.y2 = b.y1;
+        b.y1 = y;
+        *s = y as f32;
+    }
+}
+
+fn apply_gate(buf: &mut [f32], sr: u32, thr_db: f64, ratio: f64) {
+    let a_atk = (-1.0f64 / (0.005 * sr as f64)).exp();
+    let a_rel = (-1.0f64 / (0.150 * sr as f64)).exp();
+    let mut env = 0.0f64;
+    for s in buf.iter_mut() {
+        let lev = (*s as f64).abs();
+        let a = if lev > env { a_atk } else { a_rel };
+        env += (1.0 - a) * (lev - env);
+        let env_db = 20.0 * env.max(1e-12).log10();
+        let gain_db = if env_db < thr_db {
+            (env_db - thr_db) * (1.0 - 1.0 / ratio)
+        } else {
+            0.0
+        };
+        *s = (*s as f64 * 10f64.powf(gain_db / 20.0)) as f32;
+    }
+}
+
+fn apply_loudnorm(buf: &mut [f32], sr: u32, target_i: f64) {
+    // BS.1770 benzeri: K-ağırlıklı ölçüm (400ms blok, -70/+göreli kapı) + kazanç + tepe sınırı
+    let mut k: Vec<f32> = buf.to_vec();
+    apply_bq(&mut k, peaking_bq(1681.0, 4.0, 0.9, sr as f64));
+    let block = (sr as usize * 400 / 1000).max(1);
+    let hop = (sr as usize * 100 / 1000).max(1);
+    let mut energies: Vec<f64> = Vec::new();
+    if k.len() >= block {
+        let mut start = 0usize;
+        while start + block <= k.len() {
+            let seg = &k[start..start + block];
+            let ms: f64 =
+                seg.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / block as f64;
+            energies.push(ms);
+            start += hop;
+        }
+    }
+    if energies.is_empty() {
+        return;
+    }
+    let mean = |es: &[f64]| es.iter().sum::<f64>() / es.len().max(1) as f64;
+    let ungated = -0.691 + 10.0 * mean(&energies).max(1e-12).log10();
+    let rel_thr = (ungated - 10.0).max(-70.0);
+    let gated: Vec<f64> = energies
+        .iter()
+        .copied()
+        .filter(|e| -0.691 + 10.0 * e.max(1e-12).log10() > rel_thr)
+        .collect();
+    let integrated = if gated.is_empty() {
+        ungated
+    } else {
+        -0.691 + 10.0 * mean(&gated).max(1e-12).log10()
+    };
+    let gain_db = target_i - integrated;
+    let gain = 10f64.powf(gain_db / 20.0);
+    for s in buf.iter_mut() {
+        *s = (*s as f64 * gain) as f32;
+    }
+    // True-peak sınırı (-1.5 dBTP): yalnızca aşan yerleri yumuşakça kıs (loudness korunur)
+    let limit = 10f64.powf(-1.5 / 20.0);
+    let a_atk = (-1.0f64 / (0.001 * sr as f64)).exp();
+    let a_rel = (-1.0f64 / (0.100 * sr as f64)).exp();
+    let mut g = 1.0f64;
+    for s in buf.iter_mut() {
+        let x = *s as f64;
+        let target = if x.abs() > limit { limit / x.abs() } else { 1.0 };
+        let a = if target < g { a_atk } else { a_rel };
+        g += (1.0 - a) * (target - g);
+        *s = (x * g) as f32;
+    }
 }
 
 fn safe_name(name: &str) -> String {
@@ -256,25 +523,6 @@ fn safe_name(name: &str) -> String {
         .collect()
 }
 
-fn ensure_wav(ffmpeg: &Path, inp: &Path, out: &Path) -> Result<(), String> {
-    run_cmd(
-        &ffmpeg.to_string_lossy(),
-        &[
-            "-y",
-            "-i",
-            inp.to_str().ok_or("geçersiz yol")?,
-            "-ac",
-            "1",
-            "-ar",
-            "48000",
-            "-c:a",
-            "pcm_s16le",
-            out.to_str().ok_or("geçersiz yol")?,
-        ],
-    )?;
-    Ok(())
-}
-
 struct PostOpts {
     highpass: f64,
     lowpass: f64,
@@ -285,92 +533,69 @@ struct PostOpts {
     mute_b: f64,
     gate_db: f64,
     gate_ratio: f64,
-    format: String,
     mix: f64,
     output_gain: f64,
 }
 
-fn post_process(
-    ffmpeg: &Path,
-    in_wav: &Path,
-    out_path: &Path,
-    original_wav: Option<&Path>,
-    o: &PostOpts,
-) -> Result<(), String> {
-    let hp = o.highpass;
-    let lp = o.lowpass;
+const SR48: u32 = 48000;
+
+fn post_process_rust(wet_path: &Path, dry48: &[f32], o: &PostOpts) -> Result<Vec<f32>, String> {
+    let wet = decode_wav_file_mono48(wet_path)?;
     let m = clamp(o.mix, 0.0, 1.0);
-    let gain = clamp(o.output_gain, 0.0, 2.0);
-    let mut post: Vec<String> = Vec::new();
-    if hp > 0.0 {
-        post.push(format!("highpass=f={}", hp.round() as i64));
+    let mut buf: Vec<f32> = if m < 0.999 {
+        // ffmpeg amix karşılığı: dry*(1-m) + wet*m, süre = dry süresi
+        let n = dry48.len();
+        let mut out = vec![0.0f32; n];
+        let mf = m as f32;
+        for i in 0..n {
+            let w = wet.get(i).copied().unwrap_or(0.0);
+            out[i] = dry48[i] * (1.0 - mf) + w * mf;
+        }
+        out
+    } else {
+        wet
+    };
+    if o.highpass > 0.0 {
+        apply_bq(&mut buf, highpass_bq(o.highpass, SR48 as f64));
     }
-    if lp > 0.0 {
-        post.push(format!("lowpass=f={}", lp.round() as i64));
+    if o.lowpass > 0.0 {
+        apply_bq(&mut buf, lowpass_bq(o.lowpass, SR48 as f64));
     }
-    post.extend(eq_filters(&o.eq_gains));
+    for (i, part) in o.eq_gains.split(',').enumerate() {
+        if i >= EQ_FREQS.len() {
+            break;
+        }
+        let v = clamp(part.trim().parse::<f64>().unwrap_or(0.0), -12.0, 12.0);
+        if v.abs() > 0.01 {
+            apply_bq(
+                &mut buf,
+                peaking_bq(EQ_FREQS[i], v, 1.414, SR48 as f64),
+            );
+        }
+    }
     if o.mute_b > o.mute_a && o.mute_a >= 0.0 {
-        post.push(format!(
-            "volume=0:enable='between(t\\,{}\\,{})'",
-            o.mute_a, o.mute_b
-        ));
+        let a = (o.mute_a * SR48 as f64) as usize;
+        let b = (o.mute_b * SR48 as f64).ceil() as usize;
+        let end = b.min(buf.len());
+        if a < end {
+            for s in &mut buf[a..end] {
+                *s = 0.0;
+            }
+        }
     }
     if o.gate_db < 0.0 {
-        post.push(format!(
-            "agate=threshold={}dB:ratio={}:attack=5:release=150",
-            o.gate_db, o.gate_ratio
-        ));
+        apply_gate(&mut buf, SR48, o.gate_db, o.gate_ratio);
     }
     if o.normalize {
-        post.push(loudnorm_filter(o.loudnorm_i));
+        apply_loudnorm(&mut buf, SR48, clamp(o.loudnorm_i, -24.0, -8.0));
     }
+    let gain = clamp(o.output_gain, 0.0, 2.0);
     if (gain - 1.0).abs() > 0.001 {
-        post.push(format!("volume={:.3}", gain));
-    }
-
-    let mut args: Vec<String> = vec!["-y".into()];
-    let use_mix = original_wav.is_some() && m < 0.999;
-    if use_mix {
-        let orig = original_wav.unwrap();
-        args.push("-i".into());
-        args.push(orig.to_string_lossy().to_string());
-        args.push("-i".into());
-        args.push(in_wav.to_string_lossy().to_string());
-        let mut filter = format!(
-            "[0:a][1:a]amix=inputs=2:weights={:.4} {:.4}:duration=first:normalize=0",
-            1.0 - m,
-            m
-        );
-        if !post.is_empty() {
-            filter.push(',');
-            filter.push_str(&post.join(","));
-        }
-        args.push("-filter_complex".into());
-        args.push(filter);
-    } else {
-        args.push("-i".into());
-        args.push(in_wav.to_string_lossy().to_string());
-        if !post.is_empty() {
-            args.push("-af".into());
-            args.push(post.join(","));
+        for s in buf.iter_mut() {
+            *s = (*s as f64 * gain) as f32;
         }
     }
-    if o.format == "mp3" {
-        args.push("-c:a".into());
-        args.push("libmp3lame".into());
-        args.push("-b:a".into());
-        args.push("192k".into());
-    } else {
-        args.push("-c:a".into());
-        args.push("pcm_s16le".into());
-    }
-    // loudnorm 192 kHz'e yükseltiyor; çıktıyı 48 kHz'e sabitle
-    args.push("-ar".into());
-    args.push("48000".into());
-    args.push(out_path.to_string_lossy().to_string());
-    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    run_cmd(&ffmpeg.to_string_lossy(), &arg_refs)?;
-    Ok(())
+    Ok(buf)
 }
 
 pub struct EnhanceOut {
@@ -402,11 +627,7 @@ pub fn enhance_file(
     let mute_b = get_f64(&params, "mute_b", -1.0).max(0.0);
     let gate_db = clamp(get_f64(&params, "gate", 0.0), -60.0, 0.0);
     let gate_ratio = clamp(get_f64(&params, "gate_ratio", 6.0), 1.0, 20.0);
-    let format = if get_string(&params, "format", "wav").to_lowercase() == "mp3" {
-        "mp3".to_string()
-    } else {
-        "wav".to_string()
-    };
+    // Çıktı her zaman WAV (mp3 kodlayıcı gömülü değil)
     let df_postfilter = get_bool(&params, "df_postfilter");
     let df_atten = clamp(get_f64(&params, "df_atten", 100.0), 0.0, 100.0);
     let df_beta = clamp(get_f64(&params, "df_beta", 0.02), 0.0, 0.1);
@@ -417,29 +638,26 @@ pub fn enhance_file(
     let dpdf_attn = clamp(get_f64(&params, "dpdfnet_attn", -1.0), -1.0, 100.0);
     let output_gain = clamp(get_f64(&params, "output_gain", 1.0), 0.0, 2.0);
 
-    let ffmpeg = ffmpeg_path().ok_or("FFmpeg bulunamadı")?;
     let input_name = safe_name(&file_name);
     let id = Uuid::new_v4().to_string();
-    let ext = Path::new(&input_name)
-        .extension()
-        .map(|e| e.to_string_lossy().to_string())
-        .unwrap_or_else(|| "bin".to_string());
     let tmp = std::env::temp_dir().join("dialogue-clean");
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-    let in_path = tmp.join(format!("{}-in.{}", id, ext));
     let work_wav = tmp.join(format!("{}-work.wav", id));
     let cleaned_wav = tmp.join(format!("{}-clean.wav", id));
-    let out_path = tmp.join(format!("{}-out.{}", id, format));
     let df_out_dir = tmp.join(format!("{}-dfout", id));
 
-    let bytes: &[u8] = bytes;
     if bytes.len() > 200 * 1024 * 1024 {
         return Err("Dosya çok büyük (max 200MB)".to_string());
     }
     if bytes.is_empty() {
         return Err("Boş dosya".to_string());
     }
-    std::fs::write(&in_path, bytes).map_err(|e| e.to_string())?;
+    // Girişi 48k mono float'a çöz (ffmpeg yerine Rust içi)
+    let dry48 = decode_to_mono48k(bytes)?;
+    if dry48.is_empty() {
+        return Err("Boş dosya".to_string());
+    }
+    std::fs::write(&work_wav, encode_wav_pcm16(&dry48, SR48)).map_err(|e| e.to_string())?;
 
     let post = PostOpts {
         highpass,
@@ -451,17 +669,15 @@ pub fn enhance_file(
         mute_b,
         gate_db,
         gate_ratio,
-        format: format.clone(),
         mix,
         output_gain,
     };
 
-    let result: Result<(), String> = (|| {
+    let result: Result<Vec<f32>, String> = (|| {
         match engine.as_str() {
             "deepfilternet" => {
-                let bin = df_bin().ok_or("DeepFilterNet bulunamadı")?;
+                let bin = df_bin_embedded()?;
                 std::fs::create_dir_all(&df_out_dir).map_err(|e| e.to_string())?;
-                ensure_wav(&ffmpeg, &in_path, &work_wav)?;
                 let mut args: Vec<String> = vec![
                     "-o".into(),
                     df_out_dir.to_string_lossy().to_string(),
@@ -488,12 +704,11 @@ pub fn enhance_file(
                     .collect();
                 outs.sort();
                 let df_out = outs.into_iter().next().ok_or("DeepFilterNet çıktı üretmedi")?;
-                post_process(&ffmpeg, &df_out, &out_path, Some(&work_wav), &post)
+                post_process_rust(&df_out, &dry48, &post)
             }
             "dpdfnet" => {
                 let (prog, mut prefix) = python_cmd().ok_or("Python bulunamadı")?;
-                let script = find_file("denoise_dpdfnet.py").ok_or("DPDFNet script bulunamadı")?;
-                ensure_wav(&ffmpeg, &in_path, &work_wav)?;
+                let script = py_script("denoise_dpdfnet.py", DPDFNET_PY)?;
                 let mut args: Vec<String> = prefix.clone();
                 args.push(script.to_string_lossy().to_string());
                 args.push(work_wav.to_string_lossy().to_string());
@@ -503,12 +718,11 @@ pub fn enhance_file(
                 let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
                 run_cmd(&prog, &refs)?;
                 prefix.clear();
-                post_process(&ffmpeg, &cleaned_wav, &out_path, Some(&work_wav), &post)
+                post_process_rust(&cleaned_wav, &dry48, &post)
             }
             "resemble" => {
                 let (prog, prefix) = python_cmd().ok_or("Python bulunamadı")?;
-                let script = find_file("denoise_resemble.py").ok_or("Resemble script bulunamadı")?;
-                ensure_wav(&ffmpeg, &in_path, &work_wav)?;
+                let script = py_script("denoise_resemble.py", RESEMBLE_PY)?;
                 let mut args: Vec<String> = prefix.clone();
                 args.push(script.to_string_lossy().to_string());
                 args.push(work_wav.to_string_lossy().to_string());
@@ -524,24 +738,21 @@ pub fn enhance_file(
                 }
                 let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
                 run_cmd(&prog, &refs)?;
-                post_process(&ffmpeg, &cleaned_wav, &out_path, Some(&work_wav), &post)
+                post_process_rust(&cleaned_wav, &dry48, &post)
             }
             other => Err(format!("Bilinmeyen motor: {}", other)),
         }
     })();
 
-    let cleanup = |extra: Option<&Path>| {
-        for p in [&in_path, &work_wav, &cleaned_wav, &out_path] {
-            let _ = std::fs::remove_file(p);
-        }
-        if let Some(d) = extra {
-            let _ = std::fs::remove_dir_all(d);
-        }
+    let cleanup = || {
+        let _ = std::fs::remove_file(&work_wav);
+        let _ = std::fs::remove_file(&cleaned_wav);
+        let _ = std::fs::remove_dir_all(&df_out_dir);
     };
 
     match result {
-        Ok(()) => {
-            let data = std::fs::read(&out_path).map_err(|e| e.to_string())?;
+        Ok(buf) => {
+            let data = encode_wav_pcm16(&buf, SR48);
             let base = Path::new(&input_name)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
@@ -549,18 +760,14 @@ pub fn enhance_file(
                 .unwrap_or_else(|| "audio".to_string());
             let out = EnhanceOut {
                 data,
-                filename: format!("{}-clean.{}", base, format),
-                content_type: if format == "mp3" {
-                    "audio/mpeg".to_string()
-                } else {
-                    "audio/wav".to_string()
-                },
+                filename: format!("{}-clean.wav", base),
+                content_type: "audio/wav".to_string(),
             };
-            cleanup(Some(&df_out_dir));
+            cleanup();
             Ok(out)
         }
         Err(e) => {
-            cleanup(Some(&df_out_dir));
+            cleanup();
             Err(e)
         }
     }
@@ -568,21 +775,16 @@ pub fn enhance_file(
 
 
 pub fn health() -> Value {
-    let ffmpeg = ffmpeg_path();
     let python = python_cmd();
-    let df = df_bin();
-    let resemble = find_file("denoise_resemble.py");
-    let dpdf = find_file("denoise_dpdfnet.py");
-    let has_ffmpeg = ffmpeg.is_some();
-    let has_df = df.is_some();
+    let df_ok = df_bin_embedded().is_ok();
     json!({
-        "ok": has_ffmpeg && has_df,
-        "hasFfmpeg": has_ffmpeg,
+        "ok": df_ok,
+        "hasFfmpeg": true,
         "hasPython": python.is_some(),
-        "hasDF": has_df,
-        "hasResemble": resemble.is_some(),
-        "hasDPDFNet": dpdf.is_some(),
-        "ffmpeg": ffmpeg.map(|p| p.to_string_lossy().to_string()),
-        "deepFilter": df.map(|p| p.to_string_lossy().to_string()),
+        "hasDF": df_ok,
+        "hasResemble": true,
+        "hasDPDFNet": true,
+        "ffmpeg": "internal",
+        "deepFilter": "embedded",
     })
 }
