@@ -146,6 +146,7 @@ pub struct Player {
     data: Option<std::sync::Arc<Vec<u8>>>,
     pending_reload: Option<f64>,
     ended: bool,
+    pos_offset: f64,
     eq_gains: [f64; 5],
     eq_enabled: bool,
     pub duration: f64,
@@ -170,6 +171,7 @@ impl Player {
             data: None,
             pending_reload: None,
             ended: false,
+            pos_offset: 0.0,
             eq_gains: [0.0; 5],
             eq_enabled: false,
             duration: 0.0,
@@ -230,6 +232,8 @@ impl Player {
         self.sink = Some(sink);
         self.path = Some(path.to_path_buf());
         self.data = None;
+        // skip_duration ile atlanan kısım get_pos'a yansımaz; ofsetle telafi et
+        self.pos_offset = if pos > 0.05 { pos } else { 0.0 };
         self.position = pos.clamp(0.0, self.duration.max(0.0));
         self.playing = false;
         self.pending_reload = None;
@@ -266,6 +270,7 @@ impl Player {
         self.sink = Some(sink);
         self.data = Some(bytes);
         self.path = None;
+        self.pos_offset = if pos > 0.05 { pos } else { 0.0 };
         self.position = pos.clamp(0.0, self.duration.max(0.0));
         self.playing = false;
         self.pending_reload = None;
@@ -348,6 +353,7 @@ impl Player {
         };
         if ok {
             self.pending_reload = None;
+            self.pos_offset = 0.0;
         } else {
             self.pending_reload = Some(pos);
         }
@@ -359,6 +365,7 @@ impl Player {
             Some(s) => {
                 if s.try_seek(Duration::from_secs_f64(pos)).is_ok() {
                     self.position = pos;
+                    self.pos_offset = 0.0;
                     true
                 } else {
                     false
@@ -388,10 +395,10 @@ impl Player {
             return;
         }
         let (pos, empty) = match &self.sink {
-            Some(s) => (s.get_pos().as_secs_f64(), s.empty()),
+            Some(s) => (self.pos_offset + s.get_pos().as_secs_f64(), s.empty()),
             None => return,
         };
-        self.position = pos;
+        self.position = pos.min(self.duration.max(0.0));
         // Seçili aralık döngüsü (HTML: Loop düğmesinden bağımsız)
         if let Some((a, b)) = range {
             if b > a && pos >= b {

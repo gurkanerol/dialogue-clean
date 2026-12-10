@@ -55,6 +55,7 @@ pub struct App {
     seeking: bool,
     seek_dragging: bool,
     preset_popup: bool,
+    right_dragging: bool,
     edit_samples: Option<Vec<f32>>,
     edit_sr: u32,
     edit_dirty: bool,
@@ -553,6 +554,7 @@ impl App {
             seeking: false,
             seek_dragging: false,
             preset_popup: false,
+            right_dragging: false,
             edit_samples: None,
             edit_sr: 0,
             edit_dirty: false,
@@ -702,6 +704,7 @@ impl App {
         self.player.stop();
         self.range_sel = None;
         self.range_anchor = None;
+        self.right_dragging = false;
         self.dragging_eq = None;
         self.seeking = false;
         self.output_path = None;
@@ -804,6 +807,18 @@ impl App {
             }
             self.player.play();
         }
+    }
+
+    fn seek_status(&mut self, t: f64) {
+        self.set_status(
+            format!(
+                "{} {:.1}s · zoom {:.1}",
+                self.t("Konum", "Position"),
+                t,
+                self.zoom
+            ),
+            StatusKind::Normal,
+        );
     }
 
     // --- Düzenleme kısayolları (Ctrl+C/X/V/A): seçili aralığı kopyala/kes/yapıştır ---
@@ -1330,6 +1345,54 @@ impl App {
             view_s + ratio * view_len
         };
 
+        // Sağ tuş sürükleme: aralık seçimi (Shift+sürükle de çalışır)
+        let (right_pressed, right_released) = ui.input(|i| {
+            let mut pressed = false;
+            let mut released = false;
+            for e in &i.events {
+                match e {
+                    egui::Event::PointerButton {
+                        button: egui::PointerButton::Secondary,
+                        pressed: true,
+                        ..
+                    } => pressed = true,
+                    egui::Event::PointerButton {
+                        button: egui::PointerButton::Secondary,
+                        pressed: false,
+                        ..
+                    } => released = true,
+                    _ => {}
+                }
+            }
+            (pressed, released)
+        });
+        let secondary_down =
+            ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary));
+        if right_pressed {
+            if let Some(pos) = pointer {
+                if rect.contains(pos) && duration > 0.0 {
+                    let t = time_at(pos);
+                    self.right_dragging = true;
+                    self.range_anchor = Some(t);
+                    self.range_sel = Some((t, t));
+                }
+            }
+        }
+        if self.right_dragging {
+            if secondary_down {
+                if let Some(pos) = pointer {
+                    if let Some(anchor) = self.range_anchor {
+                        let t = time_at(pos);
+                        self.range_sel = Some((anchor.min(t), anchor.max(t)));
+                    }
+                }
+            }
+            if right_released || !secondary_down {
+                self.right_dragging = false;
+                self.range_anchor = None;
+            }
+        }
+
         // Fare tekerleği: imleç merkezli zoom
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -1348,6 +1411,8 @@ impl App {
                         self.range_anchor = Some(t);
                         self.range_sel = Some((t, t));
                     }
+                } else if self.right_dragging {
+                    // Sağ tuşla seçim sürükleniyor: ana tuş davranışı (seek/temizleme) yapma
                 } else {
                     // Web (pointerdown): Shift'siz tıklama önce aralığı temizler,
                     // sonra EQ/seek davranışı çalışır (EQ sürüklemesinde de temizler)
@@ -1368,11 +1433,15 @@ impl App {
                             self.eq[idx] = g as f64;
                         } else if duration > 0.0 {
                             self.seeking = true;
-                            self.player.seek(time_at(pos));
+                            let t = time_at(pos);
+                            self.player.seek(t);
+                            self.seek_status(t);
                         }
                     } else if duration > 0.0 {
                         self.seeking = true;
-                        self.player.seek(time_at(pos));
+                        let t = time_at(pos);
+                            self.player.seek(t);
+                            self.seek_status(t);
                     }
                 }
             }
@@ -1389,7 +1458,9 @@ impl App {
                     let t = time_at(pos);
                     self.range_sel = Some((anchor.min(t), anchor.max(t)));
                 } else if self.seeking {
-                    self.player.seek(time_at(pos));
+                    let t = time_at(pos);
+                            self.player.seek(t);
+                            self.seek_status(t);
                 }
             }
         }
@@ -1401,7 +1472,9 @@ impl App {
                 let near_eq = self.active_tab != Tab::Info
                     && eq_points.iter().any(|p| pos.distance(*p) <= 16.0);
                 if !near_eq {
-                    self.player.seek(time_at(pos));
+                    let t = time_at(pos);
+                            self.player.seek(t);
+                            self.seek_status(t);
                 }
             }
         }
