@@ -127,8 +127,14 @@ fn main() -> eframe::Result<()> {
         egui::FontId::new(10.0, egui::FontFamily::Proportional),
     );
 
+    let app_icon = egui::IconData {
+        rgba: include_bytes!("../assets/icon-256.rgba").to_vec(),
+        width: 256,
+        height: 256,
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(app_icon)
             .with_title("Dialogue Clean")
             .with_inner_size([1242.0, 735.0])
             .with_min_inner_size([1242.0, 735.0])

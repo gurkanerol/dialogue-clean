@@ -39,7 +39,7 @@ pub struct App {
     highpass: f32,
     voice: f32,
     normalize: bool,
-    loudnorm: f64,
+    boost_db: f64,
     eq: [f64; 5],
     file_path: Option<PathBuf>,
     file_name: String,
@@ -541,7 +541,7 @@ impl App {
             highpass: 80.0,
             voice: 100.0,
             normalize: true,
-            loudnorm: -16.0,
+            boost_db: 0.0,
             eq: [0.0; 5],
             file_path: None,
             file_name: String::new(),
@@ -706,7 +706,6 @@ impl App {
         self.highpass = p.highpass as f32;
         self.voice = p.voice as f32;
         self.normalize = p.normalize;
-        self.loudnorm = -16.0;
         let name = self.preset_name(&p).to_string();
         let note = self.preset_note(&p).to_string();
         self.set_status(
@@ -1478,14 +1477,15 @@ impl App {
             Some((a, b)) if b > a => (a, b),
             _ => (-1.0, -1.0),
         };
+        let boost_gain = 10f64.powf(self.boost_db / 20.0);
         let params = json!({
             "engine": preset.engine,
             "mix": mix,
             "highpass": self.highpass as f64,
             "lowpass": 0,
-            "normalize": self.normalize,
-            "loudnorm_i": self.loudnorm,
-            "output_gain": self.voice as f64 / 100.0,
+            "normalize": true,
+            "loudnorm_i": -16.0,
+            "output_gain": (self.voice as f64 / 100.0) * boost_gain,
             "format": "wav",
             "df_postfilter": preset.df_postfilter,
             "df_atten": preset.df_atten,
@@ -1541,7 +1541,32 @@ impl App {
         let dest_opt = if force_dialog {
             self.pick_save_dialog(&suggested)
         } else if let Some(dir) = &self.save_dir {
-            Some(dir.join(&suggested))
+            // Üzerine yazma: aynı ad varsa (1), (2)... ekle
+            let mut cand = dir.join(&suggested);
+            if cand.exists() {
+                let stem = Path::new(&suggested)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| suggested.clone());
+                let ext = Path::new(&suggested)
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let mut n = 1;
+                loop {
+                    let name = if ext.is_empty() {
+                        format!("{} ({})", stem, n)
+                    } else {
+                        format!("{} ({}).{}", stem, n, ext)
+                    };
+                    cand = dir.join(name);
+                    if !cand.exists() {
+                        break;
+                    }
+                    n += 1;
+                }
+            }
+            Some(cand)
         } else {
             self.pick_save_dialog(&suggested)
         };
@@ -2147,16 +2172,7 @@ impl App {
             format!("{}: {}%", if en { "NOISE" } else { "GÜRÜLTÜ" }, self.noise as i64),
             format!("{}: {} Hz", if en { "LOW CUT" } else { "DİP KES" }, self.highpass as i64),
             format!("{}: {}%", if en { "VOLUME" } else { "SES" }, self.voice as i64),
-            format!(
-                "NORMALIZE: {}",
-                if self.normalize {
-                    format!("{} {} dB", if en { "On (loudnorm)" } else { "Açık (loudnorm)" }, self.loudnorm)
-                } else if en {
-                    "Off".to_string()
-                } else {
-                    "Kapalı".to_string()
-                }
-            ),
+            format!("{}: +{:.1} dB", if en { "BOOST" } else { "BOOST" }, self.boost_db),
             format!("{}: {}", if en { "FILE" } else { "DOSYA" }, if self.file_name.is_empty() { "-".to_string() } else { self.file_name.clone() }),
         ];
         for (i, line) in lines.iter().enumerate() {
@@ -3014,12 +3030,17 @@ impl eframe::App for App {
                             ui.set_width(stack_w - 28.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 16.0;
-                                let lbl = self.t("Norm", "Norm").to_string(); ui.checkbox(&mut self.normalize, lbl);
-                                let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -6.0, 110.0, 12.0, true);
+                                ui.label(
+                                    egui::RichText::new("+")
+                                        .font(FontId::new(14.0, FontFamily::Proportional))
+                                        .strong()
+                                        .color(Color32::from_rgb(127, 211, 166)),
+                                );
+                                let (_r, changed) = custom_slider(ui, &mut self.boost_db, 0.0, 18.0, 110.0, 12.0, true);
                                 if changed {
-                                    self.loudnorm = (self.loudnorm * 2.0).round() / 2.0;
+                                    self.boost_db = (self.boost_db * 2.0).round() / 2.0;
                                 }
-                                time_label(ui, &format!("{} dB", self.loudnorm), 56.0);
+                                time_label(ui, &format!("+{:.1} dB", self.boost_db), 56.0);
                             });
                         });
                 });

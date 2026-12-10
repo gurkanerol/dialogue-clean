@@ -455,6 +455,24 @@ fn apply_gate(buf: &mut [f32], sr: u32, thr_db: f64, ratio: f64) {
     }
 }
 
+fn limit_peaks(buf: &mut [f32], sr: u32, ceiling: f64) {
+    // Yalnızca aşan tepeleri yumuşakça kısar; kalan aşımı clip ile garanti altına alır
+    let a_atk = (-1.0f64 / (0.001 * sr as f64)).exp();
+    let a_rel = (-1.0f64 / (0.100 * sr as f64)).exp();
+    let mut g = 1.0f64;
+    for s in buf.iter_mut() {
+        let x = *s as f64;
+        let target = if x.abs() > ceiling { ceiling / x.abs() } else { 1.0 };
+        let a = if target < g { a_atk } else { a_rel };
+        g += (1.0 - a) * (target - g);
+        *s = (x * g) as f32;
+    }
+    let lim = ceiling as f32;
+    for s in buf.iter_mut() {
+        *s = s.clamp(-lim, lim);
+    }
+}
+
 fn apply_loudnorm(buf: &mut [f32], sr: u32, target_i: f64) {
     // BS.1770 benzeri: K-ağırlıklı ölçüm (400ms blok, -70/+göreli kapı) + kazanç + tepe sınırı
     let mut k: Vec<f32> = buf.to_vec();
@@ -493,23 +511,8 @@ fn apply_loudnorm(buf: &mut [f32], sr: u32, target_i: f64) {
     for s in buf.iter_mut() {
         *s = (*s as f64 * gain) as f32;
     }
-    // True-peak sınırı (-1.5 dBTP): yalnızca aşan tepeleri yumuşakça kıs (seviye korunur),
-    // kalan aşımı clip ile garanti altına al
-    let limit = 10f64.powf(-1.5 / 20.0);
-    let a_atk = (-1.0f64 / (0.001 * sr as f64)).exp();
-    let a_rel = (-1.0f64 / (0.100 * sr as f64)).exp();
-    let mut g = 1.0f64;
-    for s in buf.iter_mut() {
-        let x = *s as f64;
-        let target = if x.abs() > limit { limit / x.abs() } else { 1.0 };
-        let a = if target < g { a_atk } else { a_rel };
-        g += (1.0 - a) * (target - g);
-        *s = (x * g) as f32;
-    }
-    let lim = limit as f32;
-    for s in buf.iter_mut() {
-        *s = s.clamp(-lim, lim);
-    }
+    // True-peak sınırı (-1.5 dBTP)
+    limit_peaks(buf, sr, 10f64.powf(-1.5 / 20.0));
 }
 
 fn safe_name(name: &str) -> String {
@@ -594,10 +597,14 @@ fn post_process_rust(wet_path: &Path, dry48: &[f32], o: &PostOpts) -> Result<Vec
     if o.normalize {
         apply_loudnorm(&mut buf, SR48, clamp(o.loudnorm_i, -24.0, -6.0));
     }
-    let gain = clamp(o.output_gain, 0.0, 2.0);
+    let gain = clamp(o.output_gain, 0.0, 16.0);
     if (gain - 1.0).abs() > 0.001 {
         for s in buf.iter_mut() {
             *s = (*s as f64 * gain) as f32;
+        }
+        if gain > 1.0 {
+            // Boost sonrası tepeleri sınırla (clip'lemeden)
+            limit_peaks(&mut buf, SR48, 10f64.powf(-1.5 / 20.0));
         }
     }
     Ok(buf)
@@ -641,7 +648,7 @@ pub fn enhance_file(
     let resemble_nfe = clamp(get_f64(&params, "resemble_nfe", 32.0), 1.0, 64.0).round() as i64;
     let resemble_tau = clamp(get_f64(&params, "resemble_tau", 0.5), 0.0, 1.0);
     let dpdf_attn = clamp(get_f64(&params, "dpdfnet_attn", -1.0), -1.0, 100.0);
-    let output_gain = clamp(get_f64(&params, "output_gain", 1.0), 0.0, 2.0);
+    let output_gain = clamp(get_f64(&params, "output_gain", 1.0), 0.0, 16.0);
 
     let input_name = safe_name(&file_name);
     let id = Uuid::new_v4().to_string();
