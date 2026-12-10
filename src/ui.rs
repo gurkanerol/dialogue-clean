@@ -1569,7 +1569,7 @@ impl App {
 
         // EQ nokta konumları (etkileşim + çizim aynı koordinatları kullanır)
         let eq_points: Vec<Pos2> = if self.active_tab != Tab::Info {
-            let mid = rect.top() + rect.height() * 0.25;
+            let mid = rect.top() + rect.height() * 0.75;
             let amp = rect.height() * 0.16;
             engine::EQ_FREQS
                 .iter()
@@ -1682,7 +1682,7 @@ impl App {
                         if let Some(idx) = hit {
                             self.dragging_eq = Some(idx);
                             self.push_undo(EditUndo::Eq { before: self.eq });
-                            let mid = rect.top() + rect.height() * 0.25;
+                            let mid = rect.top() + rect.height() * 0.75;
                             let amp = rect.height() * 0.16;
                             let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
                             self.eq[idx] = g as f64;
@@ -1705,7 +1705,7 @@ impl App {
         if response.dragged() {
             if let Some(pos) = pointer {
                 if let Some(idx) = self.dragging_eq {
-                    let mid = rect.top() + rect.height() * 0.25;
+                    let mid = rect.top() + rect.height() * 0.75;
                     let amp = rect.height() * 0.16;
                     let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
                     self.eq[idx] = g as f64;
@@ -1754,7 +1754,7 @@ impl App {
         // Zaman etiketleri HTML'deki gibi ekranın alt satırında (0:00 / orta / son);
         // dikey bölmeler dekoratif ızgaradan gelir.
 
-        let mid = rect.top() + rect.height() * 0.25;
+        let mid = rect.top() + rect.height() * 0.75;
         painter.line_segment(
             [Pos2::new(rect.left(), mid), Pos2::new(rect.right(), mid)],
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
@@ -1842,7 +1842,7 @@ impl App {
         if points.len() != 5 {
             return;
         }
-        let mid = rect.top() + rect.height() * 0.25;
+        let mid = rect.top() + rect.height() * 0.75;
         let colors = [
             Color32::from_rgb(126, 182, 230),
             Color32::from_rgb(127, 211, 166),
@@ -2076,8 +2076,8 @@ impl App {
         let c = rect.center();
         let icon_color = Color32::from_rgba_unmultiplied(127, 211, 166, 90);
         let cx = c.x;
-        // İkon + metin EQ çizgisinin (üst dilim merkezi) altına, çakışmayacak şekilde
-        let icon_cy = rect.top() + rect.height() * 0.40;
+        // İkon + metin ilk (üst) dilimin ortasında; EQ çizgisi ikinci dilimin ortasında
+        let icon_cy = rect.top() + rect.height() * 0.25 - 30.0;
         draw_upload_icon(painter, Pos2::new(cx, icon_cy), 54.0, icon_color, 3.0);
         let lines: Vec<&str> = match self.lang {
             Lang::En => vec![
