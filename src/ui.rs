@@ -970,30 +970,37 @@ impl App {
         if response.drag_started() {
             if let Some(pos) = pointer {
                 if shift {
-                    let t = time_at(pos);
-                    self.range_anchor = Some(t);
-                    self.range_sel = Some((t, t));
-                } else if self.active_tab != Tab::Info {
-                    let mut hit: Option<usize> = None;
-                    for (i, p) in eq_points.iter().enumerate() {
-                        if pos.distance(*p) <= 16.0 {
-                            hit = Some(i);
-                            break;
-                        }
+                    if duration > 0.0 {
+                        let t = time_at(pos);
+                        self.range_anchor = Some(t);
+                        self.range_sel = Some((t, t));
                     }
-                    if let Some(idx) = hit {
-                        self.dragging_eq = Some(idx);
-                        let mid = rect.center().y;
-                        let amp = rect.height() * 0.35;
-                        let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
-                        self.eq[idx] = g as f64;
+                } else {
+                    // Web (pointerdown): Shift'siz tıklama önce aralığı temizler,
+                    // sonra EQ/seek davranışı çalışır (EQ sürüklemesinde de temizler)
+                    self.range_sel = None;
+                    if self.active_tab != Tab::Info {
+                        let mut hit: Option<usize> = None;
+                        for (i, p) in eq_points.iter().enumerate() {
+                            if pos.distance(*p) <= 16.0 {
+                                hit = Some(i);
+                                break;
+                            }
+                        }
+                        if let Some(idx) = hit {
+                            self.dragging_eq = Some(idx);
+                            let mid = rect.center().y;
+                            let amp = rect.height() * 0.35;
+                            let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
+                            self.eq[idx] = g as f64;
+                        } else if duration > 0.0 {
+                            self.seeking = true;
+                            self.player.seek(time_at(pos));
+                        }
                     } else if duration > 0.0 {
                         self.seeking = true;
                         self.player.seek(time_at(pos));
                     }
-                } else if duration > 0.0 {
-                    self.seeking = true;
-                    self.player.seek(time_at(pos));
                 }
             }
         }
@@ -1016,6 +1023,8 @@ impl App {
 
         if response.clicked() && duration > 0.0 && self.dragging_eq.is_none() && !shift {
             if let Some(pos) = pointer {
+                // Web: Shift'siz tıklama aralığı temizler (EQ noktasında da)
+                self.range_sel = None;
                 let near_eq = self.active_tab != Tab::Info
                     && eq_points.iter().any(|p| pos.distance(*p) <= 16.0);
                 if !near_eq {
