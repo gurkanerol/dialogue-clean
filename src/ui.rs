@@ -79,6 +79,7 @@ pub struct App {
     view_dragging: bool,
     busy: bool,
     job_rx: Option<Receiver<Result<engine::EnhanceOut, String>>>,
+    preview_rx: Option<Receiver<Result<engine::EnhanceOut, String>>>,
     status: String,
     status_kind: StatusKind,
     save_dir: Option<PathBuf>,
@@ -605,6 +606,7 @@ impl App {
             view_dragging: false,
             busy: false,
             job_rx: None,
+            preview_rx: None,
             status: String::new(),
             status_kind: StatusKind::Normal,
             save_dir,
@@ -677,6 +679,7 @@ impl App {
     fn reset_all(&mut self) {
         // İlk açılış ekranına tam sıfırlama
         self.job_rx = None;
+        self.preview_rx = None;
         self.busy = false;
         self.player.stop();
         self.preset_popup = false;
@@ -1452,6 +1455,44 @@ impl App {
         }
     }
 
+    fn enhance_params(&self, mute_a: f64, mute_b: f64) -> serde_json::Value {
+        let preset = self.preset().clone();
+        let mut mix = (self.noise as f64 / 100.0).clamp(0.0, 1.0);
+        if preset.engine == "resemble" && preset.id != "resemble_safe" {
+            mix = mix.min(1.0);
+        }
+        let eq_gains = self
+            .eq
+            .iter()
+            .map(|g| g.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let boost_gain = 10f64.powf(self.boost_db / 20.0);
+        json!({
+            "engine": preset.engine,
+            "mix": mix,
+            "highpass": self.highpass as f64,
+            "lowpass": 0,
+            "normalize": false,
+            "loudnorm_i": -16.0,
+            "output_gain": (self.voice as f64 / 100.0) * boost_gain,
+            "format": "wav",
+            "df_postfilter": preset.df_postfilter,
+            "df_atten": preset.df_atten,
+            "df_beta": preset.df_beta,
+            "resemble_lambd": preset.resemble_lambd,
+            "resemble_denoise_only": preset.resemble_denoise_only,
+            "resemble_nfe": preset.resemble_nfe,
+            "resemble_tau": preset.resemble_tau,
+            "dpdfnet_attn": preset.dpdf_atten,
+            "gate": preset.gate_db,
+            "gate_ratio": preset.gate_ratio,
+            "eq_gains": eq_gains,
+            "mute_a": mute_a,
+            "mute_b": mute_b,
+        })
+    }
+
     fn start_enhance(&mut self) {
         if self.busy {
             return;
@@ -1501,46 +1542,12 @@ impl App {
         } else {
             self.file_name.clone()
         };
-        let mut mix = (self.noise as f64 / 100.0).clamp(0.0, 1.0);
-        if preset.engine == "resemble" && preset.id != "resemble_safe" {
-            // Temizleme dışı manuel seçimde de karışım üst sınırı preset üzerinden korunur.
-            mix = mix.min(1.0);
-        }
-        let eq_gains = self
-            .eq
-            .iter()
-            .map(|g| g.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
         self.baked_eq = self.eq;
         let (mute_a, mute_b) = match self.range_sel {
             Some((a, b)) if b > a => (a, b),
             _ => (-1.0, -1.0),
         };
-        let boost_gain = 10f64.powf(self.boost_db / 20.0);
-        let params = json!({
-            "engine": preset.engine,
-            "mix": mix,
-            "highpass": self.highpass as f64,
-            "lowpass": 0,
-            "normalize": false,
-            "loudnorm_i": -16.0,
-            "output_gain": (self.voice as f64 / 100.0) * boost_gain,
-            "format": "wav",
-            "df_postfilter": preset.df_postfilter,
-            "df_atten": preset.df_atten,
-            "df_beta": preset.df_beta,
-            "resemble_lambd": preset.resemble_lambd,
-            "resemble_denoise_only": preset.resemble_denoise_only,
-            "resemble_nfe": preset.resemble_nfe,
-            "resemble_tau": preset.resemble_tau,
-            "dpdfnet_attn": preset.dpdf_atten,
-            "gate": preset.gate_db,
-            "gate_ratio": preset.gate_ratio,
-            "eq_gains": eq_gains,
-            "mute_a": mute_a,
-            "mute_b": mute_b,
-        });
+        let params = self.enhance_params(mute_a, mute_b);
         let engine_name = match preset.engine {
             "resemble" => "Resemble Enhance",
             "dpdfnet" => "DPDFNet",
@@ -1561,6 +1568,120 @@ impl App {
             let result = engine::enhance_file(&params, &file_name, &bytes);
             let _ = tx.send(result);
         });
+    }
+
+    fn start_preview(&mut self) {
+        if self.busy || self.preview_rx.is_some() {
+            return;
+        }
+        let dur = self.input_duration;
+        if dur <= 0.0 {
+            self.set_status(
+                self.t("Önizleme için önce dosya yükleyin.", "Load a file first for preview.")
+                    .to_string(),
+                StatusKind::Err,
+            );
+            return;
+        }
+        // Parça: seçili aralık (en fazla 30 sn) veya çalma konumu çevresi (12 sn)
+        let (seg_a, seg_b, from_range) = match self.range_sel {
+            Some((a, b)) if b > a => (a, a + (b - a).min(30.0), true),
+            _ => {
+                let len = 12.0f64.min(dur);
+                let center = self.player.position.clamp(0.0, dur);
+                let start = (center - len / 2.0).clamp(0.0, (dur - len).max(0.0));
+                (start, start + len, false)
+            }
+        };
+        // Parça baytları: düzenlenen giriş tamponundan ya da dosyadan çözülüp kesilerek
+        let seg_bytes: Option<Vec<u8>> = if let Some(samples) = &self.edit_samples {
+            let sr = self.edit_sr.max(1) as f64;
+            let i = ((seg_a * sr) as usize).min(samples.len());
+            let j = ((seg_b * sr).ceil() as usize).min(samples.len());
+            if j > i {
+                Some(encode_wav(&samples[i..j], self.edit_sr))
+            } else {
+                None
+            }
+        } else {
+            self.file_path.as_ref().and_then(|p| {
+                let bytes = std::fs::read(p).ok()?;
+                let (mono, sr) = engine::decode_mono(&bytes).ok()?;
+                let r = sr.max(1) as f64;
+                let i = ((seg_a * r) as usize).min(mono.len());
+                let j = ((seg_b * r).ceil() as usize).min(mono.len());
+                if j > i {
+                    Some(engine::encode_wav_pcm16(&mono[i..j], sr))
+                } else {
+                    None
+                }
+            })
+        };
+        let Some(seg_bytes) = seg_bytes else {
+            self.edit_unavailable();
+            return;
+        };
+        let (mute_a, mute_b) = if from_range {
+            (-1.0, -1.0)
+        } else {
+            match self.range_sel {
+                Some((a, b)) if b > a => {
+                    let ma = (a - seg_a).max(0.0);
+                    let mb = (b - seg_a).min(seg_b - seg_a);
+                    if mb > ma {
+                        (ma, mb)
+                    } else {
+                        (-1.0, -1.0)
+                    }
+                }
+                _ => (-1.0, -1.0),
+            }
+        };
+        let params = self.enhance_params(mute_a, mute_b);
+        self.set_status(
+            self.t("Önizleme işleniyor...", "Preview processing...").to_string(),
+            StatusKind::Busy,
+        );
+        self.busy = true;
+        let (tx, rx) = mpsc::channel();
+        self.preview_rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = engine::enhance_file(&params, "preview.wav", &seg_bytes);
+            let _ = tx.send(result);
+        });
+    }
+
+    fn poll_preview(&mut self) {
+        let Some(rx) = &self.preview_rx else {
+            if self.busy && self.job_rx.is_none() {
+                self.busy = false;
+            }
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(out)) => {
+                self.preview_rx = None;
+                self.busy = false;
+                self.player.set_eq(self.eq, true);
+                if self.player.load_bytes(out.data).is_ok() {
+                    self.player.play();
+                    self.set_status(
+                        self.t("Önizleme hazır", "Preview ready").to_string(),
+                        StatusKind::Ok,
+                    );
+                }
+            }
+            Ok(Err(e)) => {
+                self.preview_rx = None;
+                self.busy = false;
+                self.set_status(e, StatusKind::Err);
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.preview_rx = None;
+                self.busy = false;
+            }
+            Err(TryRecvError::Empty) => {}
+        }
     }
 
     fn pick_save_dialog(&self, suggested: &str) -> Option<PathBuf> {
@@ -2375,6 +2496,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_job();
+        self.poll_preview();
         let range_for_player = self.range_sel;
         let locked = self.seeking || self.seek_dragging || self.range_anchor.is_some();
         let loop_whole = self.loop_enabled;
@@ -2668,6 +2790,45 @@ impl eframe::App for App {
                         ui.spinner();
                         ui.label(self.t("İşleniyor...", "Processing..."));
                     });
+                }
+
+                // Preview: kısa parçayı hızlı işleyip dinletir (uzun dosyada beklemeden ayarı bul)
+                {
+                    let (p_fill, p_fill_h, p_border, p_border_h, p_text, p_text_h) = if self.busy {
+                        (
+                            col((47, 90, 63)),
+                            col((47, 90, 63)),
+                            col((94, 165, 122)),
+                            col((94, 165, 122)),
+                            col((217, 255, 233)),
+                            col((217, 255, 233)),
+                        )
+                    } else {
+                        (
+                            col((26, 31, 34)),
+                            col((29, 39, 37)),
+                            col((74, 85, 90)),
+                            col((94, 165, 122)),
+                            col((213, 220, 223)),
+                            col(C_GREEN),
+                        )
+                    };
+                    let preview_resp = text_button(
+                        ui,
+                        Vec2::new(ui.available_width(), 38.0),
+                        4,
+                        self.t("Önizleme", "Preview"),
+                        p_fill,
+                        p_fill_h,
+                        p_border,
+                        p_border_h,
+                        p_text,
+                        p_text_h,
+                        12.0,
+                    );
+                    if preview_resp.clicked() && !self.busy && self.preview_rx.is_none() {
+                        self.start_preview();
+                    }
                 }
 
                 // .save-row (yalnız çıktı varken): Kaydet + …
