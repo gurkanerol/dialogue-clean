@@ -448,6 +448,17 @@ fn custom_slider(
             }
         }
     }
+    // Tekerlek / touchpad kaydırma: değerin üstündeyken ayarla
+    if resp.hovered() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        if scroll.abs() > 0.01 {
+            let nv = (*value + scroll as f64 * (max - min) * 0.001).clamp(min, max);
+            if (nv - *value).abs() > 1e-9 {
+                *value = nv;
+                changed = true;
+            }
+        }
+    }
     let painter = ui.painter_at(rect);
     let cy = rect.center().y;
     let track = Rect::from_min_size(Pos2::new(rect.left(), cy - 3.0), Vec2::new(width, 6.0));
@@ -745,6 +756,16 @@ impl App {
         let vis = dur / self.zoom;
         let start = self.view_start.clamp(0.0, (dur - vis).max(0.0));
         (start, start + vis)
+    }
+
+    fn pan_view(&mut self, delta_px: f64, width_px: f32) {
+        let dur = self.active_duration();
+        if dur <= 0.0 || self.zoom <= 1.001 {
+            return;
+        }
+        let vis = dur / self.zoom;
+        let shift = delta_px * vis / width_px.max(1.0) as f64;
+        self.view_start = (self.view_start + shift).clamp(0.0, (dur - vis).max(0.0));
     }
 
     fn zoom_at(&mut self, factor: f64, center_t: f64) {
@@ -1737,12 +1758,25 @@ impl App {
             }
         }
 
-        // Fare tekerleği: imleç merkezli zoom
+        // Tekerlek / touchpad: dikey = zoom, yatay veya Shift+dikey = görünümü kaydır, pinch = zoom
         if response.hovered() {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll.abs() > 0.01 {
-                let center_t = pointer.map_or((view_s + view_e) / 2.0, |p| time_at(p));
-                let factor = (scroll * 0.0015).exp() as f64;
+            let (dy, dx, shift_down) = ui.input(|i| {
+                (
+                    i.smooth_scroll_delta.y,
+                    i.smooth_scroll_delta.x,
+                    i.modifiers.shift,
+                )
+            });
+            let pinch = ui.input(|i| i.zoom_delta());
+            let center_t = pointer.map_or((view_s + view_e) / 2.0, |p| time_at(p));
+            if pinch != 1.0 && pinch > 0.0 {
+                self.zoom_at(pinch as f64, center_t);
+            } else if shift_down && dy.abs() > 0.01 {
+                self.pan_view(dy as f64, rect.width());
+            } else if dx.abs() > 0.01 {
+                self.pan_view(dx as f64, rect.width());
+            } else if dy.abs() > 0.01 {
+                let factor = (dy * 0.0015).exp() as f64;
                 self.zoom_at(factor, center_t);
             }
         }
