@@ -1,12 +1,13 @@
 use rodio::{Decoder, MixerDeviceSink, Player as RodioPlayer, Source};
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub struct Player {
     handle: Option<MixerDeviceSink>,
     sink: Option<RodioPlayer>,
+    path: Option<PathBuf>,
     pub duration: f64,
     pub position: f64,
     pub playing: bool,
@@ -25,6 +26,7 @@ impl Player {
         Self {
             handle: None,
             sink: None,
+            path: None,
             duration: 0.0,
             position: 0.0,
             playing: false,
@@ -59,6 +61,7 @@ impl Player {
         sink.append(decoder);
         sink.pause();
         self.sink = Some(sink);
+        self.path = Some(path.to_path_buf());
         self.position = 0.0;
         self.playing = false;
         Ok(())
@@ -73,6 +76,14 @@ impl Player {
 
     pub fn play(&mut self) {
         self.ensure_handle().ok();
+        // Parça bittiyse decoder tükenmiştir; seek çalışmaz, dosyayı baştan yükle.
+        if self.duration > 0.0 && self.position >= self.duration - 0.05 {
+            if let Some(p) = self.path.clone() {
+                if self.load(&p).is_ok() {
+                    // load() duraklatır; position 0'a döner
+                }
+            }
+        }
         if let Some(s) = &self.sink {
             s.play();
             self.playing = true;
@@ -101,10 +112,28 @@ impl Player {
 
     pub fn seek(&mut self, pos: f64) {
         let pos = pos.clamp(0.0, self.duration.max(0.0));
-        if let Some(s) = &self.sink {
-            let _ = s.try_seek(Duration::from_secs_f64(pos));
+        let ok = match &self.sink {
+            Some(s) => s.try_seek(Duration::from_secs_f64(pos)).is_ok(),
+            None => false,
+        };
+        if ok {
+            self.position = pos;
         }
-        self.position = pos;
+    }
+
+    fn seek_ok(&mut self, pos: f64) -> bool {
+        let pos = pos.clamp(0.0, self.duration.max(0.0));
+        match &self.sink {
+            Some(s) => {
+                if s.try_seek(Duration::from_secs_f64(pos)).is_ok() {
+                    self.position = pos;
+                    true
+                } else {
+                    false
+                }
+            }
+            None => false,
+        }
     }
 
     pub fn set_volume(&mut self, v: f64) {
@@ -114,20 +143,44 @@ impl Player {
         }
     }
 
-    pub fn tick(&mut self, range: Option<(f64, f64)>) {
-        if let Some(s) = &self.sink {
-            if self.playing {
-                let pos = s.get_pos().as_secs_f64();
-                self.position = pos;
-                if let Some((a, b)) = range {
-                    if b > a && pos >= b {
-                        self.seek(a);
-                    }
+    pub fn tick(&mut self, range: Option<(f64, f64)>, loop_whole: bool, locked: bool) {
+        if !self.playing || locked {
+            return;
+        }
+        let pos = match &self.sink {
+            Some(s) => s.get_pos().as_secs_f64(),
+            None => return,
+        };
+        self.position = pos;
+        // Seçili aralık döngüsü (HTML: Loop düğmesinden bağımsız)
+        if let Some((a, b)) = range {
+            if b > a && pos >= b {
+                if !self.seek_ok(a) {
+                    self.reload_and_play_from(a);
                 }
-                if pos >= self.duration && self.duration > 0.0 {
-                    self.playing = false;
-                    self.position = self.duration;
+                return;
+            }
+        }
+        if self.duration > 0.0 && pos >= self.duration {
+            if loop_whole {
+                if !self.seek_ok(0.0) {
+                    self.reload_and_play_from(0.0);
                 }
+            } else {
+                self.playing = false;
+                self.position = self.duration;
+                if let Some(s) = &self.sink {
+                    s.pause();
+                }
+            }
+        }
+    }
+
+    fn reload_and_play_from(&mut self, target: f64) {
+        if let Some(p) = self.path.clone() {
+            if self.load(&p).is_ok() {
+                self.seek_ok(target);
+                self.play();
             }
         }
     }

@@ -53,6 +53,7 @@ pub struct App {
     range_anchor: Option<f64>,
     dragging_eq: Option<usize>,
     seeking: bool,
+    seek_dragging: bool,
     busy: bool,
     job_rx: Option<Receiver<Result<engine::EnhanceOut, String>>>,
     status: String,
@@ -130,6 +131,220 @@ fn fmt_mmss_tenth(sec: f64) -> String {
     format!("{}:{:04.1}", m, s)
 }
 
+// --- HTML'deki SVG ikonlarının egui'de vektör çizim karşılıkları ---
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IconKind {
+    Play,
+    Pause,
+    ChevronLeft,
+    ChevronRight,
+    Reset,
+    Close,
+    Minus,
+}
+
+fn draw_icon(painter: &egui::Painter, center: Pos2, kind: IconKind, color: Color32) {
+    match kind {
+        IconKind::Play => {
+            // HTML: <path d="M1.5 1 L10 6 L1.5 11 Z"/> (11x12 kutu)
+            let pts = vec![
+                center + Vec2::new(-4.0, -5.0),
+                center + Vec2::new(4.5, 0.0),
+                center + Vec2::new(-4.0, 5.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
+        IconKind::Pause => {
+            // HTML: iki rect (1,1,3.5,10) ve (6.5,1,3.5,10)
+            for dx in [-4.5f32, 1.0f32] {
+                painter.rect_filled(
+                    Rect::from_min_size(center + Vec2::new(dx, -5.0), Vec2::new(3.5, 10.0)),
+                    CornerRadius::same(0),
+                    color,
+                );
+            }
+        }
+        IconKind::ChevronLeft | IconKind::ChevronRight => {
+            let s = if kind == IconKind::ChevronLeft { -1.0 } else { 1.0 };
+            let a = center + Vec2::new(-3.5 * s, -6.0);
+            let b = center + Vec2::new(3.5 * s, 0.0);
+            let c = center + Vec2::new(-3.5 * s, 6.0);
+            let st = Stroke::new(1.8, color);
+            painter.line_segment([a, b], st);
+            painter.line_segment([b, c], st);
+        }
+        IconKind::Minus => {
+            painter.rect_filled(
+                Rect::from_center_size(center, Vec2::new(11.0, 1.4)),
+                CornerRadius::same(0),
+                color,
+            );
+        }
+        IconKind::Close => {
+            let st = Stroke::new(1.4, color);
+            let d = 5.0;
+            painter.line_segment(
+                [center + Vec2::new(-d, -d), center + Vec2::new(d, d)],
+                st,
+            );
+            painter.line_segment(
+                [center + Vec2::new(d, -d), center + Vec2::new(-d, d)],
+                st,
+            );
+        }
+        IconKind::Reset => {
+            // ↺ benzeri: açık daire yayı + ok ucu
+            let r = 7.0;
+            let from = 0.7f32;
+            let to = 5.6f32;
+            let steps = 24;
+            let mut pts: Vec<Pos2> = Vec::new();
+            for i in 0..=steps {
+                let a = from + (to - from) * (i as f32 / steps as f32);
+                pts.push(center + Vec2::new(a.cos() * r, a.sin() * r));
+            }
+            let st = Stroke::new(1.7, color);
+            for w in pts.windows(2) {
+                painter.line_segment([w[0], w[1]], st);
+            }
+            // Ok ucu: yayın başındaki noktada teğet yönüne bakan üçgen
+            let tip = pts[0];
+            let tangent = Vec2::new(-from.sin(), from.cos());
+            let back = center + Vec2::new(from.cos() * r, from.sin() * r) - tangent * 5.0;
+            let perp = Vec2::new(-tangent.y, tangent.x);
+            let tri = vec![
+                tip + tangent * 1.5,
+                back + perp * 3.2,
+                back - perp * 3.2,
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, color, Stroke::NONE));
+        }
+    }
+}
+
+fn draw_upload_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32, width: f32) {
+    // HTML SVG (48 kutusu): M24 34V10 / M14 20l10-10 10 10 / tray
+    let k = size / 48.0;
+    let p = |x: f32, y: f32| center + Vec2::new((x - 24.0) * k, (y - 24.0) * k);
+    let st = Stroke::new(width, color);
+    painter.line_segment([p(24.0, 34.0), p(24.0, 10.0)], st);
+    painter.line_segment([p(14.0, 20.0), p(24.0, 10.0)], st);
+    painter.line_segment([p(24.0, 10.0), p(34.0, 20.0)], st);
+    // Tepsi: kenarlar + yuvarlak köşeli alt
+    let tray = [
+        p(8.0, 34.0),
+        p(8.0, 38.0),
+        p(9.5, 40.5),
+        p(12.0, 42.0),
+        p(36.0, 42.0),
+        p(38.5, 40.5),
+        p(40.0, 38.0),
+        p(40.0, 34.0),
+    ];
+    for w in tray.windows(2) {
+        painter.line_segment([w[0], w[1]], st);
+    }
+}
+
+fn icon_button(
+    ui: &mut Ui,
+    size: Vec2,
+    radius: u8,
+    fill: Color32,
+    fill_hover: Color32,
+    border: Stroke,
+    border_hover: Stroke,
+    icon: Color32,
+    icon_hover: Color32,
+    kind: IconKind,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter_at(rect);
+    let hov = resp.hovered();
+    let bg = if hov { fill_hover } else { fill };
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, CornerRadius::same(radius), bg);
+    }
+    let bd = if hov { border_hover } else { border };
+    if bd != Stroke::NONE {
+        painter.rect_stroke(rect, CornerRadius::same(radius), bd, egui::StrokeKind::Inside);
+    }
+    draw_icon(&painter, rect.center(), kind, if hov { icon_hover } else { icon });
+    resp
+}
+
+/// HTML .seek-bar/.vol-bar karşılığı: 6px koyu ray + 3px köşeli açık tutamak.
+fn custom_slider(
+    ui: &mut Ui,
+    value: &mut f64,
+    min: f64,
+    max: f64,
+    width: f32,
+    thumb: f32,
+) -> (egui::Response, bool) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mut changed = false;
+    if resp.clicked() || resp.dragged() || resp.drag_started() {
+        if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+            let r = ((pos.x - rect.left() - thumb / 2.0) / (width - thumb).max(1.0))
+                .clamp(0.0, 1.0);
+            let new = min + r as f64 * (max - min);
+            if (new - *value).abs() > 1e-9 {
+                *value = new;
+                changed = true;
+            }
+        }
+    }
+    let painter = ui.painter_at(rect);
+    let cy = rect.center().y;
+    let track = Rect::from_min_size(Pos2::new(rect.left(), cy - 3.0), Vec2::new(width, 6.0));
+    painter.rect_filled(track, CornerRadius::same(3), col((13, 16, 17)));
+    painter.rect_stroke(
+        track,
+        CornerRadius::same(3),
+        Stroke::new(1.0, col((42, 47, 50))),
+        egui::StrokeKind::Inside,
+    );
+    let ratio = if max > min {
+        ((*value - min) / (max - min)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    } as f32;
+    let tx = rect.left() + thumb / 2.0 + ratio * (width - thumb);
+    let trect = Rect::from_center_size(Pos2::new(tx, cy), Vec2::new(thumb, thumb));
+    painter.rect_filled(
+        Rect::from_min_size(trect.min + Vec2::new(0.0, 1.5), trect.size()),
+        CornerRadius::same(3),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+    );
+    painter.rect_filled(trect, CornerRadius::same(3), col((142, 151, 157)));
+    let hrect = Rect::from_min_max(trect.min, Pos2::new(trect.right(), trect.top() + thumb * 0.55));
+    painter.rect_filled(hrect, CornerRadius::same(3), col((216, 221, 224)));
+    painter.rect_stroke(
+        trect,
+        CornerRadius::same(3),
+        Stroke::new(1.0, col((17, 17, 17))),
+        egui::StrokeKind::Inside,
+    );
+    (resp, changed)
+}
+
+fn time_label(ui: &mut Ui, text: &str, width: f32) -> egui::Response {
+    // .player-time: mono 11px, #aeb8bd, ortalı
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::new(11.0, FontFamily::Monospace),
+        Color32::from_rgb(174, 184, 189),
+    );
+    resp
+}
+
 impl App {
     pub fn new() -> Self {
         let lang = match load_setting("lang.txt").as_deref() {
@@ -169,6 +384,7 @@ impl App {
             range_anchor: None,
             dragging_eq: None,
             seeking: false,
+            seek_dragging: false,
             busy: false,
             job_rx: None,
             status: String::new(),
@@ -579,7 +795,7 @@ impl App {
         // Web sürümü: .screen 360px sabit; altında aralık ipucu + player satırı (~72px) için yer ayır.
         let available = ui.available_height();
         let height = if available.is_finite() && available > 40.0 {
-            (available - 72.0).clamp(180.0, 480.0)
+            (available - 98.0).clamp(180.0, 480.0)
         } else {
             360.0
         };
@@ -714,33 +930,8 @@ impl App {
             return;
         }
 
-        // Zaman cetveli
-        if duration > 0.0 {
-            let steps = [0.5f64, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0];
-            let mut step = steps[steps.len() - 1];
-            for s in steps {
-                if duration / s <= 12.0 {
-                    step = s;
-                    break;
-                }
-            }
-            let mut t = 0.0;
-            while t <= duration + 0.001 {
-                let x = rect.left() + (t / duration) as f32 * rect.width();
-                painter.line_segment(
-                    [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
-                    Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
-                );
-                painter.text(
-                    Pos2::new(x, rect.top() + 27.0),
-                    Align2::CENTER_CENTER,
-                    fmt_time(t),
-                    FontId::new(9.0, FontFamily::Monospace),
-                    Color32::from_rgb(119, 130, 138),
-                );
-                t += step;
-            }
-        }
+        // Zaman etiketleri HTML'deki gibi ekranın alt satırında (0:00 / orta / son);
+        // dikey bölmeler dekoratif ızgaradan gelir.
 
         let mid = rect.center().y;
         painter.line_segment(
@@ -938,37 +1129,75 @@ impl App {
             FontId::new(10.0, FontFamily::Monospace),
             Color32::from_rgb(127, 138, 144),
         );
+        // .screen-hz: alt satır 0:00 / orta / son
+        let dur = self.active_duration();
+        let hz_col = Color32::from_rgb(109, 120, 126);
+        let hz_font = FontId::new(10.0, FontFamily::Monospace);
+        let by = rect.bottom() - 13.0;
+        painter.text(
+            Pos2::new(rect.left() + 10.0, by),
+            Align2::LEFT_CENTER,
+            "0:00",
+            hz_font.clone(),
+            hz_col,
+        );
+        painter.text(
+            rect.center_bottom() + Vec2::new(0.0, -13.0),
+            Align2::CENTER_CENTER,
+            fmt_time(dur / 2.0),
+            hz_font.clone(),
+            hz_col,
+        );
+        painter.text(
+            Pos2::new(rect.right() - 10.0, by),
+            Align2::RIGHT_CENTER,
+            fmt_time(dur),
+            hz_font,
+            hz_col,
+        );
+        // .range-info: sol altta koyu chip (bottom:26px)
+        let text = self.range_info_text();
+        let has_range = self.range_sel.is_some();
+        let tcol = if has_range {
+            Color32::from_rgb(240, 163, 90)
+        } else {
+            Color32::from_rgb(127, 138, 144)
+        };
+        let font = FontId::new(10.0, FontFamily::Monospace);
+        let galley = painter.layout_no_wrap(text.clone(), font.clone(), tcol);
+        let chip_w = galley.size().x + 16.0;
+        let chip_h = 22.0;
+        let chip = Rect::from_min_size(
+            Pos2::new(rect.left() + 10.0, rect.bottom() - 26.0 - chip_h),
+            Vec2::new(chip_w, chip_h),
+        );
+        painter.rect_filled(
+            chip,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+        );
+        painter.rect_stroke(
+            chip,
+            CornerRadius::same(4),
+            Stroke::new(
+                1.0,
+                if has_range {
+                    Color32::from_rgba_unmultiplied(240, 163, 90, 128)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 15)
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(chip.center(), Align2::CENTER_CENTER, text, font, tcol);
     }
 
     fn draw_empty_state(&self, painter: &egui::Painter, rect: Rect) {
         let c = rect.center();
         let icon_color = Color32::from_rgba_unmultiplied(127, 211, 166, 90);
         let cx = c.x;
-        let top = c.y - 82.0;
-        painter.line_segment(
-            [Pos2::new(cx, top + 26.0), Pos2::new(cx, top + 2.0)],
-            Stroke::new(3.0, icon_color),
-        );
-        painter.line_segment(
-            [Pos2::new(cx - 9.0, top + 11.0), Pos2::new(cx, top + 2.0)],
-            Stroke::new(3.0, icon_color),
-        );
-        painter.line_segment(
-            [Pos2::new(cx + 9.0, top + 11.0), Pos2::new(cx, top + 2.0)],
-            Stroke::new(3.0, icon_color),
-        );
-        painter.line_segment(
-            [Pos2::new(cx - 15.0, top + 26.0), Pos2::new(cx - 15.0, top + 32.0)],
-            Stroke::new(3.0, icon_color),
-        );
-        painter.line_segment(
-            [Pos2::new(cx - 15.0, top + 32.0), Pos2::new(cx + 15.0, top + 32.0)],
-            Stroke::new(3.0, icon_color),
-        );
-        painter.line_segment(
-            [Pos2::new(cx + 15.0, top + 32.0), Pos2::new(cx + 15.0, top + 26.0)],
-            Stroke::new(3.0, icon_color),
-        );
+        // HTML .screen-empty: 54px upload SVG ikonu, metnin üstünde
+        draw_upload_icon(painter, Pos2::new(cx, c.y - 64.0), 54.0, icon_color, 3.0);
         let lines: Vec<&str> = match self.lang {
             Lang::En => vec![
                 "Select an audio file. The input waveform will appear here; compare the",
@@ -981,7 +1210,7 @@ impl App {
         };
         for (i, line) in lines.iter().enumerate() {
             painter.text(
-                Pos2::new(cx, c.y - 34.0 + i as f32 * 18.0),
+                Pos2::new(cx, c.y - 26.0 + i as f32 * 18.0),
                 Align2::CENTER_CENTER,
                 *line,
                 FontId::new(12.0, FontFamily::Proportional),
@@ -1055,7 +1284,9 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.poll_job();
         let range_for_player = self.range_sel;
-        self.player.tick(range_for_player);
+        let locked = self.seeking || self.seek_dragging;
+        let loop_whole = self.loop_enabled;
+        self.player.tick(range_for_player, loop_whole, locked);
 
         // Sürükle-bırak dosya
         let dropped: Vec<PathBuf> = ctx
@@ -1070,7 +1301,8 @@ impl eframe::App for App {
             self.load_file(path);
         }
 
-        if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+        let any_focused = ctx.memory(|m| m.focused().is_some());
+        if !any_focused && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
             self.player.toggle();
         }
 
@@ -1135,23 +1367,51 @@ impl eframe::App for App {
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close_btn = egui::Button::new(egui::RichText::new("X").size(13.0))
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(4));
-                        if ui.add_sized([42.0, 36.0], close_btn).clicked() {
+                        // .win-btn (42x36): kapatma hover'da kırmızı, küçültme koyu
+                        let close_resp = icon_button(
+                            ui,
+                            Vec2::new(42.0, 36.0),
+                            0,
+                            Color32::TRANSPARENT,
+                            col((232, 17, 35)),
+                            Stroke::NONE,
+                            Stroke::NONE,
+                            col((154, 165, 171)),
+                            Color32::WHITE,
+                            IconKind::Close,
+                        );
+                        if close_resp.clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
-                        let min_btn = egui::Button::new(egui::RichText::new("-").size(14.0))
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE);
-                        if ui.add_sized([42.0, 36.0], min_btn).clicked() {
+                        let min_resp = icon_button(
+                            ui,
+                            Vec2::new(42.0, 36.0),
+                            0,
+                            Color32::TRANSPARENT,
+                            col((44, 51, 55)),
+                            Stroke::NONE,
+                            Stroke::NONE,
+                            col((154, 165, 171)),
+                            col((238, 242, 243)),
+                            IconKind::Minus,
+                        );
+                        if min_resp.clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
-                        let reset_btn = egui::Button::new(egui::RichText::new("R").size(12.0))
-                            .fill(col((26, 30, 32)))
-                            .stroke(Stroke::new(1.0, col((58, 64, 68))));
-                        if ui.add_sized([30.0, 30.0], reset_btn).clicked() {
+                        // .icon-btn (30x30) sıfırla: ↺ yerine çizili ok ikonu
+                        let reset_resp = icon_button(
+                            ui,
+                            Vec2::new(30.0, 30.0),
+                            5,
+                            col((26, 30, 32)),
+                            col((26, 30, 32)),
+                            Stroke::new(1.0, col((58, 64, 68))),
+                            Stroke::new(1.0, col((89, 98, 102))),
+                            col((170, 179, 184)),
+                            Color32::WHITE,
+                            IconKind::Reset,
+                        );
+                        if reset_resp.clicked() {
                             let idx = self
                                 .presets
                                 .iter()
@@ -1162,7 +1422,8 @@ impl eframe::App for App {
                         let label = if self.lang == Lang::En { "TR".to_string() } else { "EN".to_string() };
                         let lang_btn = egui::Button::new(egui::RichText::new(label).strong().size(11.0))
                             .fill(col((26, 30, 32)))
-                            .stroke(Stroke::new(1.0, col((58, 64, 68))));
+                            .stroke(Stroke::new(1.0, col((58, 64, 68))))
+                            .corner_radius(CornerRadius::same(5));
                         if ui.add_sized([30.0, 30.0], lang_btn).clicked() {
                             self.lang = self.lang.other();
                             save_setting("lang.txt", self.lang.code());
@@ -1372,11 +1633,37 @@ impl eframe::App for App {
                 if selected_idx != self.preset_idx {
                     self.apply_preset(selected_idx);
                 }
-                if ui.button("<").clicked() {
+                if icon_button(
+                    ui,
+                    Vec2::new(26.0, 26.0),
+                    4,
+                    col((20, 24, 26)),
+                    col((20, 24, 26)),
+                    Stroke::new(1.0, col((58, 66, 70))),
+                    Stroke::new(1.0, col((106, 117, 122))),
+                    col((143, 153, 158)),
+                    col((220, 226, 230)),
+                    IconKind::ChevronLeft,
+                )
+                .clicked()
+                {
                     let idx = (self.preset_idx + self.presets.len() - 1) % self.presets.len();
                     self.apply_preset(idx);
                 }
-                if ui.button(">").clicked() {
+                if icon_button(
+                    ui,
+                    Vec2::new(26.0, 26.0),
+                    4,
+                    col((20, 24, 26)),
+                    col((20, 24, 26)),
+                    Stroke::new(1.0, col((58, 66, 70))),
+                    Stroke::new(1.0, col((106, 117, 122))),
+                    col((143, 153, 158)),
+                    col((220, 226, 230)),
+                    IconKind::ChevronRight,
+                )
+                .clicked()
+                {
                     let idx = (self.preset_idx + 1) % self.presets.len();
                     self.apply_preset(idx);
                 }
@@ -1391,11 +1678,99 @@ impl eframe::App for App {
                 } else {
                     self.file_name.clone()
                 };
-                let btn = egui::Button::new(egui::RichText::new(format!("{}\n{}", title, sub)).size(12.0))
-                    .fill(col((23, 27, 29)))
-                    .stroke(Stroke::new(1.0, col((74, 85, 90))))
-                    .corner_radius(CornerRadius::same(8));
-                if ui.add_sized([dz_w, 56.0], btn).clicked() {
+                // .dropzone: kesikli çerçeve + ikon kutusu + sol hizalı metin
+                let (dz_rect, dz_resp) =
+                    ui.allocate_exact_size(Vec2::new(dz_w, 72.0), Sense::click());
+                let dz_resp = dz_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let dragging_file = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
+                {
+                    let p = ui.painter_at(dz_rect);
+                    let hov = dz_resp.hovered() || dragging_file;
+                    let fill = if dragging_file {
+                        col((34, 38, 31))
+                    } else if dz_resp.hovered() {
+                        col((26, 36, 30))
+                    } else {
+                        col((23, 27, 29))
+                    };
+                    p.rect_filled(dz_rect, CornerRadius::same(8), fill);
+                    let dash_col = if hov {
+                        col(C_GREEN_DARK)
+                    } else {
+                        col((74, 85, 90))
+                    };
+                    let st = Stroke::new(1.0, dash_col);
+                    let inset = 10.0;
+                    let dash = 7.0;
+                    let step = 12.0;
+                    let mut x = dz_rect.left() + inset;
+                    while x + dash <= dz_rect.right() - inset {
+                        p.line_segment(
+                            [Pos2::new(x, dz_rect.top() + 0.5), Pos2::new(x + dash, dz_rect.top() + 0.5)],
+                            st,
+                        );
+                        p.line_segment(
+                            [Pos2::new(x, dz_rect.bottom() - 0.5), Pos2::new(x + dash, dz_rect.bottom() - 0.5)],
+                            st,
+                        );
+                        x += step;
+                    }
+                    let mut y = dz_rect.top() + inset;
+                    while y + dash <= dz_rect.bottom() - inset {
+                        p.line_segment(
+                            [Pos2::new(dz_rect.left() + 0.5, y), Pos2::new(dz_rect.left() + 0.5, y + dash)],
+                            st,
+                        );
+                        p.line_segment(
+                            [Pos2::new(dz_rect.right() - 0.5, y), Pos2::new(dz_rect.right() - 0.5, y + dash)],
+                            st,
+                        );
+                        y += step;
+                    }
+                    if dragging_file {
+                        p.rect_stroke(
+                            dz_rect.shrink(2.0),
+                            CornerRadius::same(6),
+                            Stroke::new(1.0, Color32::from_rgba_unmultiplied(216, 196, 106, 80)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    // İkon kutusu (.dropzone-icon 38x38)
+                    let icon_rect = Rect::from_center_size(
+                        Pos2::new(dz_rect.left() + 16.0 + 19.0, dz_rect.center().y),
+                        Vec2::new(38.0, 38.0),
+                    );
+                    p.rect_filled(icon_rect, CornerRadius::same(8), col((16, 19, 20)));
+                    p.rect_stroke(
+                        icon_rect,
+                        CornerRadius::same(8),
+                        Stroke::new(1.0, if hov { col(C_GREEN_DARK) } else { col((52, 60, 64)) }),
+                        egui::StrokeKind::Inside,
+                    );
+                    let icon_col = if hov {
+                        col(C_GREEN)
+                    } else {
+                        col(C_ACCENT)
+                    };
+                    draw_upload_icon(&p, icon_rect.center(), 22.0, icon_col, 2.0);
+                    // Metinler (sol hizalı)
+                    let tx = icon_rect.right() + 14.0;
+                    p.text(
+                        Pos2::new(tx, dz_rect.center().y - 11.0),
+                        Align2::LEFT_CENTER,
+                        title,
+                        FontId::new(13.0, FontFamily::Proportional),
+                        Color32::from_rgb(230, 234, 236),
+                    );
+                    p.text(
+                        Pos2::new(tx, dz_rect.center().y + 10.0),
+                        Align2::LEFT_CENTER,
+                        sub.clone(),
+                        FontId::new(11.0, FontFamily::Proportional),
+                        Color32::from_rgb(138, 148, 155),
+                    );
+                }
+                if dz_resp.clicked() {
                     if let Some(path) = rfd::FileDialog::new()
                         .add_filter(
                             "Audio",
@@ -1408,30 +1783,27 @@ impl eframe::App for App {
                 }
 
                 ui.vertical(|ui| {
-                    if !self.file_name.is_empty() {
+                    // .display-meta (sağ hizalı mono küçük) + .upload-options
+                    let meta = if self.file_name.is_empty() {
+                        self.t("Henüz dosya seçilmedi", "No file selected yet").to_string()
+                    } else {
+                        self.file_name.clone()
+                    };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(&self.file_name)
-                                .small()
-                                .color(Color32::from_rgb(154, 164, 170)),
+                            egui::RichText::new(meta)
+                                .font(FontId::new(11.0, FontFamily::Monospace))
+                                .color(Color32::from_rgb(138, 148, 155)),
                         );
-                    }
+                    });
+                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         let lbl = self.t("Norm", "Norm").to_string(); ui.checkbox(&mut self.normalize, lbl);
-                        ui.label(self.t("Hedef", "Target"));
-                        ui.allocate_ui_with_layout(
-                            Vec2::new(150.0, 20.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.set_width(150.0);
-                                ui.spacing_mut().slider_width = 150.0;
-                                ui.add(
-                                    egui::Slider::new(&mut self.loudnorm, -20.0..=-12.0)
-                                        .show_value(false)
-                                        .step_by(0.5),
-                                )
-                            },
-                        );
-                        ui.monospace(format!("{} dB", self.loudnorm));
+                        let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -12.0, 110.0, 12.0);
+                        if changed {
+                            self.loudnorm = (self.loudnorm * 2.0).round() / 2.0;
+                        }
+                        time_label(ui, &format!("{} dB", self.loudnorm), 56.0);
                     });
                 });
             });
@@ -1439,18 +1811,36 @@ impl eframe::App for App {
             ui.add_space(6.0);
             self.waveform(ui);
 
-            let range_text = self.range_info_text();
-            let range_color = if self.range_sel.is_some() {
-                Color32::from_rgb(240, 163, 90)
-            } else {
-                Color32::from_rgb(127, 138, 144)
-            };
-            ui.label(egui::RichText::new(range_text).color(range_color).small());
-
+            ui.add_space(12.0);
+            // .player-bar: gradyanlı koyu panel, 8px köşe, 10/14 iç boşluk
+            egui::Frame::new()
+                .fill(col((24, 28, 30)))
+                .stroke(Stroke::new(1.0, col((47, 54, 57))))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
             ui.horizontal(|ui| {
+                let avail0 = ui.available_width();
+                let ses_w = if self.lang == Lang::En { 54.0 } else { 28.0 };
+                let seek_w = (avail0 - (52.0 + 38.0 + 38.0 + 96.0 + 62.0 + ses_w) - 12.0 * 6.0)
+                    .clamp(120.0, 720.0);
                 let playing = self.player.is_playing();
-                let play_label = if playing { "|" } else { ">" };
-                if ui.add_sized([52.0, 31.0], egui::Button::new(play_label)).clicked() {
+                let play_kind = if playing { IconKind::Pause } else { IconKind::Play };
+                if icon_button(
+                    ui,
+                    Vec2::new(52.0, 31.0),
+                    4,
+                    col((20, 24, 26)),
+                    col((23, 33, 29)),
+                    Stroke::new(1.0, col((58, 66, 70))),
+                    Stroke::new(1.0, col((94, 165, 122))),
+                    col((143, 153, 158)),
+                    col(C_GREEN),
+                    play_kind,
+                )
+                .clicked()
+                {
                     if let Some((a, b)) = self.range_sel {
                         if b > a && (self.player.position < a || self.player.position >= b) {
                             self.player.seek(a);
@@ -1458,59 +1848,94 @@ impl eframe::App for App {
                     }
                     self.player.toggle();
                 }
-                ui.monospace(fmt_time(self.player.position));
+                time_label(ui, &fmt_time(self.player.position), 38.0);
                 let mut pos = self.player.position;
                 let dur = self.active_duration().max(0.0);
-                let seek_w = (ui.available_width() - 230.0).clamp(160.0, 460.0);
-                let seek_resp = ui
-                    .allocate_ui_with_layout(
-                        Vec2::new(seek_w, 20.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_width(seek_w);
-                            ui.spacing_mut().slider_width = seek_w;
-                            ui.add(egui::Slider::new(&mut pos, 0.0..=dur.max(0.001)).show_value(false))
-                        },
-                    )
-                    .inner;
-                if seek_resp.changed() {
+                let (seek_resp, seek_changed) =
+                    custom_slider(ui, &mut pos, 0.0, dur.max(0.001), seek_w, 14.0);
+                self.seek_dragging = seek_resp.dragged();
+                if seek_changed {
                     self.player.seek(pos);
                 }
-                ui.monospace(fmt_time(dur));
-                ui.label(self.t("Ses", "Volume"));
-                let mut vol = self.volume;
-                let vol_changed = ui
-                    .allocate_ui_with_layout(
-                        Vec2::new(120.0, 20.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_width(120.0);
-                            ui.spacing_mut().slider_width = 120.0;
-                            ui.add(egui::Slider::new(&mut vol, 0.0..=100.0).show_value(false))
-                        },
-                    )
-                    .inner
-                    .changed();
+                time_label(ui, &fmt_time(dur), 38.0);
+                ui.label(
+                    egui::RichText::new(self.t("SES", "VOLUME"))
+                        .font(FontId::new(10.0, FontFamily::Proportional))
+                        .color(Color32::from_rgb(138, 148, 155)),
+                );
+                let mut vol = self.volume as f64;
+                let (_vol_resp, vol_changed) = custom_slider(ui, &mut vol, 0.0, 100.0, 96.0, 12.0);
                 if vol_changed {
-                    self.volume = vol;
-                    self.player.set_volume(vol as f64 / 100.0);
+                    self.volume = vol as f32;
+                    self.player.set_volume(vol / 100.0);
                 }
-                let loop_fill = if self.loop_enabled {
-                    Color32::from_rgb(47, 90, 63)
-                } else {
-                    Color32::from_rgb(20, 24, 26)
-                };
-                let loop_text_color = if self.loop_enabled {
-                    Color32::from_rgb(217, 255, 233)
-                } else {
-                    Color32::from_rgb(143, 153, 158)
-                };
-                if ui
-                    .add(egui::Button::new(egui::RichText::new("Loop").color(loop_text_color)).fill(loop_fill))
-                    .clicked()
+                // .sbtn.loop-btn / .active-s
+                let loop_active = self.loop_enabled;
+                let (loop_rect, loop_resp) =
+                    ui.allocate_exact_size(Vec2::new(62.0, 31.0), Sense::click());
+                let loop_resp = loop_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 {
+                    let p = ui.painter_at(loop_rect);
+                    let hov = loop_resp.hovered();
+                    let (fill, border, text_col) = if loop_active {
+                        (col((47, 90, 63)), col((94, 165, 122)), col((217, 255, 233)))
+                    } else if hov {
+                        (col((20, 24, 26)), col((106, 117, 122)), col((220, 226, 230)))
+                    } else {
+                        (col((20, 24, 26)), col((58, 66, 70)), col((143, 153, 158)))
+                    };
+                    p.rect_filled(loop_rect, CornerRadius::same(4), fill);
+                    p.rect_stroke(
+                        loop_rect,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0, border),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.text(
+                        loop_rect.center(),
+                        Align2::CENTER_CENTER,
+                        "Loop",
+                        FontId::new(11.0, FontFamily::Proportional),
+                        text_col,
+                    );
+                }
+                if loop_resp.clicked() {
                     self.loop_enabled = !self.loop_enabled;
                     self.player.loop_range = self.loop_enabled;
+                }
+            });
+                });
+
+            // .curve-legend: altında renk lejantı
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                let legend: Vec<(Color32, &str)> = vec![
+                    (col(C_GREEN), self.t("Giriş / orijinal", "Input / original")),
+                    (col(C_ORANGE), self.t("Temizlenmiş çıkış", "Cleaned output")),
+                    (col((126, 182, 230)), self.t("Filtre sınırı", "Filter boundary")),
+                    (
+                        col((127, 136, 141)),
+                        self.t("Yerel işlem (dosya yüklenmez)", "Local processing (file never uploaded)"),
+                    ),
+                ];
+                for (c, label) in legend {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(14.0, 10.0), Sense::hover());
+                        let p = ui.painter_at(rect);
+                        p.rect_filled(
+                            Rect::from_center_size(rect.center(), Vec2::new(14.0, 3.0)),
+                            CornerRadius::same(2),
+                            c,
+                        );
+                        ui.label(
+                            egui::RichText::new(label)
+                                .font(FontId::new(11.0, FontFamily::Proportional))
+                                .color(Color32::from_rgb(138, 148, 155)),
+                        );
+                    });
                 }
             });
         });
