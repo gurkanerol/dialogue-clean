@@ -285,6 +285,10 @@ impl Player {
         if let Some(t) = self.pending_reload.take() {
             // Başarısız seek'in telafisi: hedefe yükleyip oradan başlat
             self.reload_from(t);
+            if let Some(s) = &self.sink {
+                s.play();
+                self.playing = true;
+            }
             return;
         }
         let at_end = self.ended
@@ -292,7 +296,9 @@ impl Player {
             || self.sink.as_ref().map_or(false, |s| s.empty());
         if at_end {
             // Web <audio>: bitişte play() başa döner. Decoder tükenmiştir; baştan yükle.
-            if let Some(p) = self.path.clone() {
+            if self.data.is_some() {
+                self.reload_from(0.0);
+            } else if let Some(p) = self.path.clone() {
                 let _ = self.load(&p);
             }
             self.ended = false;
