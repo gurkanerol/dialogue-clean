@@ -2020,8 +2020,11 @@ impl App {
             && pointer.map_or(false, |p| slider_hit_rect(rect).contains(p));
         if response.clicked() && duration > 0.0 && self.dragging_eq.is_none() && !shift && !click_in_slider {
             if let Some(pos) = pointer {
-                // Web: Shift'siz tıklama aralığı temizler (EQ noktasında da)
-                self.range_sel = None;
+                // Web: Shift'siz tıklama aralığı temizler (EQ noktasında da).
+                // Ama bu tıklama bir Shift/sağ-tuş sürüklemesinin bırakılmasıysa aralığı koru.
+                if self.range_anchor.is_none() {
+                    self.range_sel = None;
+                }
                 let near_eq = self.active_tab != Tab::Info
                     && eq_points.iter().any(|p| pos.distance(*p) <= 16.0);
                 if !near_eq {
