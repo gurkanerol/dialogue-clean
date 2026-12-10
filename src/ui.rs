@@ -1569,8 +1569,8 @@ impl App {
 
         // EQ nokta konumları (etkileşim + çizim aynı koordinatları kullanır)
         let eq_points: Vec<Pos2> = if self.active_tab != Tab::Info {
-            let mid = rect.top() + rect.height() * 0.75;
-            let amp = rect.height() * 0.16;
+            let mid = rect.center().y;
+            let amp = rect.height() * 0.28;
             engine::EQ_FREQS
                 .iter()
                 .enumerate()
@@ -1682,8 +1682,8 @@ impl App {
                         if let Some(idx) = hit {
                             self.dragging_eq = Some(idx);
                             self.push_undo(EditUndo::Eq { before: self.eq });
-                            let mid = rect.top() + rect.height() * 0.75;
-                            let amp = rect.height() * 0.16;
+                            let mid = rect.center().y;
+                            let amp = rect.height() * 0.28;
                             let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
                             self.eq[idx] = g as f64;
                         } else if duration > 0.0 {
@@ -1705,8 +1705,8 @@ impl App {
         if response.dragged() {
             if let Some(pos) = pointer {
                 if let Some(idx) = self.dragging_eq {
-                    let mid = rect.top() + rect.height() * 0.75;
-                    let amp = rect.height() * 0.16;
+                    let mid = rect.center().y;
+                    let amp = rect.height() * 0.28;
                     let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
                     self.eq[idx] = g as f64;
                 } else if let Some(anchor) = self.range_anchor {
@@ -1754,7 +1754,7 @@ impl App {
         // Zaman etiketleri HTML'deki gibi ekranın alt satırında (0:00 / orta / son);
         // dikey bölmeler dekoratif ızgaradan gelir.
 
-        let mid = rect.top() + rect.height() * 0.75;
+        let mid = rect.center().y;
         painter.line_segment(
             [Pos2::new(rect.left(), mid), Pos2::new(rect.right(), mid)],
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 20)),
@@ -1764,7 +1764,7 @@ impl App {
             if peaks.is_empty() || duration <= 0.0 {
                 return;
             }
-            let half = rect.height() * 0.20;
+            let half = rect.height() * 0.35;
             let (vs, ve) = self.view_range();
             let vis = (ve - vs).max(1e-9);
             for (i, peak) in peaks.iter().enumerate() {
@@ -1842,7 +1842,7 @@ impl App {
         if points.len() != 5 {
             return;
         }
-        let mid = rect.top() + rect.height() * 0.75;
+        let mid = rect.center().y;
         let colors = [
             Color32::from_rgb(126, 182, 230),
             Color32::from_rgb(127, 211, 166),
@@ -2076,9 +2076,15 @@ impl App {
         let c = rect.center();
         let icon_color = Color32::from_rgba_unmultiplied(127, 211, 166, 90);
         let cx = c.x;
-        // İkon + metin ilk (üst) dilimin ortasında; EQ çizgisi ikinci dilimin ortasında
-        let icon_cy = rect.top() + rect.height() * 0.25 - 30.0;
-        draw_upload_icon(painter, Pos2::new(cx, icon_cy), 54.0, icon_color, 3.0);
+        // İkon + metin ekranın üst kısmında, ortadaki çizginin üstünde
+        let icon_cy = rect.top() + rect.height() * 0.16;
+        draw_upload_icon(
+            painter,
+            Pos2::new(cx, icon_cy),
+            rect.height() * 0.12,
+            icon_color,
+            3.0,
+        );
         let lines: Vec<&str> = match self.lang {
             Lang::En => vec![
                 "Select an audio file. The input waveform will appear here; compare the",
@@ -2091,7 +2097,7 @@ impl App {
         };
         for (i, line) in lines.iter().enumerate() {
             painter.text(
-                Pos2::new(cx, icon_cy + 52.0 + i as f32 * 18.0),
+                Pos2::new(cx, rect.top() + rect.height() * (0.30 + i as f32 * 0.05)),
                 Align2::CENTER_CENTER,
                 *line,
                 FontId::new(12.0, FontFamily::Proportional),
