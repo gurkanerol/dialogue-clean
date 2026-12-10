@@ -511,6 +511,17 @@ fn custom_slider(
     (resp, changed)
 }
 
+fn slider_track_rect(rect: Rect) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(rect.left() + 10.0, rect.bottom() - 29.0),
+        Vec2::new(rect.width() - 20.0, 6.0),
+    )
+}
+
+fn slider_hit_rect(rect: Rect) -> Rect {
+    slider_track_rect(rect).expand(7.0)
+}
+
 fn time_label(ui: &mut Ui, text: &str, width: f32) -> egui::Response {
     // .player-time: mono 11px, #aeb8bd, ortalı
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
@@ -1606,9 +1617,8 @@ impl App {
         let width = ui.available_width().max(240.0);
         // HTML .screen: 360px sabit (1242x735 pencerede taşmaz; küçükse kırp)
         let available = ui.available_height();
-        let reserve = if self.zoom > 1.001 { 124.0 } else { 98.0 };
         let height = if available.is_finite() && available > 40.0 {
-            (available - reserve).clamp(180.0, 360.0)
+            (available - 98.0).clamp(180.0, 360.0)
         } else {
             360.0
         };
@@ -1701,7 +1711,10 @@ impl App {
             ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary));
         if right_pressed {
             if let Some(pos) = pointer {
-                if rect.contains(pos) && duration > 0.0 {
+                if rect.contains(pos)
+                    && duration > 0.0
+                    && !(self.zoom > 1.001 && slider_hit_rect(rect).contains(pos))
+                {
                     let t = time_at(pos);
                     self.right_dragging = true;
                     self.range_anchor = Some(t);
@@ -1744,6 +1757,8 @@ impl App {
                     }
                 } else if self.right_dragging {
                     // Sağ tuşla seçim sürükleniyor: ana tuş davranışı (seek/temizleme) yapma
+                } else if self.zoom > 1.001 && slider_hit_rect(rect).contains(pos) {
+                    // Kaydırma çubuğu alanı: seek/EQ başlatma
                 } else {
                     // Web (pointerdown): Shift'siz tıklama önce aralığı temizler,
                     // sonra EQ/seek davranışı çalışır (EQ sürüklemesinde de temizler)
@@ -1797,7 +1812,9 @@ impl App {
             }
         }
 
-        if response.clicked() && duration > 0.0 && self.dragging_eq.is_none() && !shift {
+        let click_in_slider = self.zoom > 1.001
+            && pointer.map_or(false, |p| slider_hit_rect(rect).contains(p));
+        if response.clicked() && duration > 0.0 && self.dragging_eq.is_none() && !shift && !click_in_slider {
             if let Some(pos) = pointer {
                 // Web: Shift'siz tıklama aralığı temizler (EQ noktasında da)
                 self.range_sel = None;
@@ -1895,6 +1912,74 @@ impl App {
         self.draw_eq(&painter, rect, &eq_points);
         self.draw_playhead(&painter, rect);
         self.draw_wave_labels(&painter, rect);
+
+        // Zoom'da yatay kaydırma çubuğu: ekran içinde, rakam şeridini kapsayacak şekilde altta
+        if self.zoom > 1.001 {
+            let dur = self.active_duration();
+            let vis = dur / self.zoom;
+            let max_start = (dur - vis).max(0.0);
+            let mut frac = if max_start > 0.0 {
+                (self.view_start / max_start).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let down_now = ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary));
+            let prim_pressed = ui.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(e, egui::Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        ..
+                    })
+                })
+            });
+            if let Some(pos) = pointer {
+                let in_zone = slider_hit_rect(rect).contains(pos);
+                if in_zone {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if (prim_pressed && in_zone) || (self.view_dragging && down_now) {
+                    self.view_dragging = true;
+                    frac = ((pos.x - slider_track_rect(rect).left() - 6.0)
+                        / (slider_track_rect(rect).width() - 12.0).max(1.0))
+                        .clamp(0.0, 1.0) as f64;
+                    self.view_start = frac * max_start;
+                }
+            }
+            if !down_now {
+                self.view_dragging = false;
+            }
+            // Çiz: ray + tutamak (custom_slider ile aynı stil)
+            let track = slider_track_rect(rect);
+            let cy = track.center().y;
+            painter.rect_filled(track, CornerRadius::same(3), col((13, 16, 17)));
+            painter.rect_stroke(
+                track,
+                CornerRadius::same(3),
+                Stroke::new(1.0, col((42, 47, 50))),
+                egui::StrokeKind::Inside,
+            );
+            let thumb = 12.0f32;
+            let tx = track.left() + thumb / 2.0 + frac as f32 * (track.width() - thumb);
+            let trect = Rect::from_center_size(Pos2::new(tx, cy), Vec2::new(thumb, thumb));
+            painter.rect_filled(
+                Rect::from_min_size(trect.min + Vec2::new(0.0, 1.5), trect.size()),
+                CornerRadius::same(3),
+                Color32::from_rgba_unmultiplied(0, 0, 0, 110),
+            );
+            painter.rect_filled(trect, CornerRadius::same(3), col((142, 151, 157)));
+            let hrect =
+                Rect::from_min_max(trect.min, Pos2::new(trect.right(), trect.top() + thumb * 0.55));
+            painter.rect_filled(hrect, CornerRadius::same(3), col((216, 221, 224)));
+            painter.rect_stroke(
+                trect,
+                CornerRadius::same(3),
+                Stroke::new(1.0, col((17, 17, 17))),
+                egui::StrokeKind::Inside,
+            );
+        } else {
+            self.view_dragging = false;
+        }
 
         if self.input_peaks.is_empty() && self.output_peaks.is_empty() {
             self.draw_empty_state(&painter, rect);
@@ -3052,27 +3137,6 @@ impl eframe::App for App {
 
             ui.add_space(14.0); // .transport margin-bottom
             self.waveform(ui);
-
-            // Zoom'da yatay kaydırma çubuğu (görünür aralığı kaydırır)
-            if self.zoom > 1.001 {
-                ui.add_space(6.0);
-                let dur = self.active_duration();
-                let vis = dur / self.zoom;
-                let max_start = (dur - vis).max(0.0);
-                let mut frac = if max_start > 0.0 {
-                    (self.view_start / max_start).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let (resp, changed) =
-                    custom_slider(ui, &mut frac, 0.0, 1.0, ui.available_width(), 12.0, false);
-                self.view_dragging = resp.dragged();
-                if changed {
-                    self.view_start = frac * max_start;
-                }
-            } else {
-                self.view_dragging = false;
-            }
 
             ui.add_space(12.0);
             // .player-bar: gradyanlı koyu panel, 8px köşe, 10/14 iç boşluk
