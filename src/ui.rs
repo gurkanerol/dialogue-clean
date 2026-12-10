@@ -75,6 +75,7 @@ pub struct App {
     redo_stack: Vec<EditUndo>,
     zoom: f64,
     view_start: f64,
+    view_dragging: bool,
     busy: bool,
     job_rx: Option<Receiver<Result<engine::EnhanceOut, String>>>,
     status: String,
@@ -577,6 +578,7 @@ impl App {
             redo_stack: Vec::new(),
             zoom: 1.0,
             view_start: 0.0,
+            view_dragging: false,
             busy: false,
             job_rx: None,
             status: String::new(),
@@ -1604,8 +1606,9 @@ impl App {
         let width = ui.available_width().max(240.0);
         // HTML .screen: 360px sabit (1242x735 pencerede taşmaz; küçükse kırp)
         let available = ui.available_height();
+        let reserve = if self.zoom > 1.001 { 124.0 } else { 98.0 };
         let height = if available.is_finite() && available > 40.0 {
-            (available - 98.0).clamp(180.0, 360.0)
+            (available - reserve).clamp(180.0, 360.0)
         } else {
             360.0
         };
@@ -2227,7 +2230,7 @@ impl eframe::App for App {
         self.player.tick(range_for_player, loop_whole, locked);
 
         // Zoom'da çalma konumu görünür aralığın dışına çıkarsa görünümü takip et
-        if self.player.is_playing() && self.zoom > 1.0 {
+        if self.player.is_playing() && self.zoom > 1.0 && !self.view_dragging {
             let (vs, ve) = self.view_range();
             let pos = self.player.position;
             if pos < vs || pos >= ve {
@@ -3049,6 +3052,27 @@ impl eframe::App for App {
 
             ui.add_space(14.0); // .transport margin-bottom
             self.waveform(ui);
+
+            // Zoom'da yatay kaydırma çubuğu (görünür aralığı kaydırır)
+            if self.zoom > 1.001 {
+                ui.add_space(6.0);
+                let dur = self.active_duration();
+                let vis = dur / self.zoom;
+                let max_start = (dur - vis).max(0.0);
+                let mut frac = if max_start > 0.0 {
+                    (self.view_start / max_start).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let (resp, changed) =
+                    custom_slider(ui, &mut frac, 0.0, 1.0, ui.available_width(), 12.0, false);
+                self.view_dragging = resp.dragged();
+                if changed {
+                    self.view_start = frac * max_start;
+                }
+            } else {
+                self.view_dragging = false;
+            }
 
             ui.add_space(12.0);
             // .player-bar: gradyanlı koyu panel, 8px köşe, 10/14 iç boşluk
