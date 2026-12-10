@@ -28,3 +28,7 @@ models/
 # Yerel proje notlari (paylasilmaz)
 PROJE-NOTLARI.md
 docs/
+
+# Rust build
+target/
+

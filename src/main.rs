@@ -1,0 +1,115 @@
+mod audio;
+mod engine;
+mod i18n;
+mod presets;
+mod ui;
+
+use eframe::egui;
+use ui::App;
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut loaded_any = false;
+
+    let load = |fonts: &mut egui::FontDefinitions, key: &str, file: &str| -> bool {
+        let path = std::path::Path::new("C:\\Windows\\Fonts").join(file);
+        if let Ok(bytes) = std::fs::read(&path) {
+            fonts.font_data.insert(
+                key.to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            true
+        } else {
+            false
+        }
+    };
+
+    // Bahnschrift (HTML tasarımındaki --font) + Consolas (mono) varsa birebir hissi verir.
+    let sans = load(&mut fonts, "app_sans", "bahnschrift.ttf")
+        || load(&mut fonts, "app_sans", "arial.ttf");
+    let mono = load(&mut fonts, "app_mono", "consola.ttf")
+        || load(&mut fonts, "app_mono", "cour.ttf");
+
+    if sans {
+        fonts
+            .families
+            .entry(egui::FontFamily::Name("app".into()))
+            .or_default()
+            .insert(0, "app_sans".to_owned());
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "app_sans".to_owned());
+        loaded_any = true;
+    }
+    if mono {
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .insert(0, "app_mono".to_owned());
+        loaded_any = true;
+    }
+    if loaded_any {
+        ctx.set_fonts(fonts);
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let mut style = egui::Style::default();
+    style.visuals.dark_mode = true;
+    style.visuals.window_fill = egui::Color32::from_rgb(26, 30, 33);
+    style.visuals.panel_fill = egui::Color32::from_rgb(24, 28, 31);
+    style.visuals.override_text_color = Some(egui::Color32::from_rgb(215, 221, 225));
+    style.visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(23, 27, 29);
+    style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(47, 54, 57));
+    style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(20, 24, 26);
+    style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(22, 26, 28);
+    style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(58, 66, 70));
+    style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(28, 33, 36);
+    style.visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(28, 33, 36);
+    style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(106, 117, 122));
+    style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(32, 38, 40);
+    style.visuals.widgets.active.weak_bg_fill = egui::Color32::from_rgb(32, 38, 40);
+    style.visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(122, 133, 139));
+    style.visuals.selection.bg_fill = egui::Color32::from_rgba_unmultiplied(240, 163, 90, 56);
+    style.visuals.selection.stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(240, 163, 90));
+    style.visuals.hyperlink_color = egui::Color32::from_rgb(216, 196, 106);
+    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.button_padding = egui::vec2(10.0, 5.0);
+    style.spacing.menu_width = 340.0;
+    style.text_styles.insert(
+        egui::TextStyle::Body,
+        egui::FontId::new(13.0, egui::FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Button,
+        egui::FontId::new(13.0, egui::FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        egui::TextStyle::Small,
+        egui::FontId::new(10.0, egui::FontFamily::Proportional),
+    );
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Dialogue Clean")
+            .with_inner_size([1242.0, 735.0])
+            .with_min_inner_size([1242.0, 735.0])
+            .with_max_inner_size([1242.0, 735.0])
+            .with_decorations(false)
+            .with_resizable(false),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Dialogue Clean",
+        options,
+        Box::new(|cc| {
+            install_fonts(&cc.egui_ctx);
+            cc.egui_ctx.set_style_of(egui::Theme::Dark, style);
+            Ok(Box::new(App::new()))
+        }),
+    )
+}

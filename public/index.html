@@ -38,6 +38,22 @@
       letter-spacing:.2px;
     }
     .wrap{max-width:1280px; margin:28px auto; padding:0 18px;}
+    body.tauri .wrap{max-width:none; margin:0; padding:0; height:100vh; display:flex; flex-direction:column;}
+    body.tauri .plugin{height:100vh; border-radius:0; border-width:0; display:flex; flex-direction:column; min-height:0;}
+    body.tauri .main{flex:1 1 auto; min-height:0;}
+    body.tauri .display-wrap{min-height:0;}
+    body.tauri .screen{flex:1 1 auto; height:auto; min-height:220px; max-height:none;}
+    body.tauri .side{min-height:0;}
+    body.tauri .footnote{flex:0 0 auto;}
+    body.tauri .eq-range{display:none !important;}
+    /* Tauri'de gizli EQ state girdileri (ekran görüntülerindeki yatay slider'lar) */
+    body.tauri #eq1, body.tauri #eq2, body.tauri #eq3, body.tauri #eq4, body.tauri #eq5{display:none !important;}
+    .window-controls{display:none; align-items:center; gap:2px; user-select:none;}
+    body.tauri .window-controls{display:flex;}
+    .win-btn{width:42px; height:36px; display:grid; place-items:center; background:transparent; border:0; color:#9aa5ab; cursor:pointer; padding:0;}
+    .win-btn:hover{background:#2c3337; color:#eef2f3;}
+    .win-btn.win-close:hover{background:#e81123; color:#fff;}
+    .plugin-header{user-select:none;}
     .plugin{
       background:linear-gradient(180deg, #2a2f33 0%, #1f2427 100%);
       border:1px solid #3a4145; border-radius:14px; box-shadow:var(--shadow); overflow:hidden;
@@ -127,6 +143,20 @@
     }
     .preset-opt:hover{color:#7fd3a6;}
     .preset-opt.selected{color:#f0a35a; background:rgba(240,163,90,.12);}
+    body.tauri #presetSelect, body.tauri #format, body.tauri #engineSettings{display:none !important;}
+    body.tauri .eq-range{display:none !important;}
+    /* Kompakt pencerede yan paneli koru (genel kırılım 1180px, Tauri'de 860px) */
+    @media (min-width: 861px){
+      body.tauri .main{grid-template-columns: minmax(0,1fr) 300px;}
+    }
+    @media (max-height: 720px){
+      body.tauri .display-wrap{padding:12px 16px;}
+      body.tauri .display-top{margin-bottom:8px;}
+      body.tauri .transport{margin-bottom:10px;}
+      body.tauri .screen{min-height:170px;}
+      body.tauri .dropzone{min-height:56px;}
+    }
+    input[type=range].tauri-hidden{display:none !important;}
     .tier-dot{display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:9px; vertical-align:1px; background:#bf5af2;}
     .tier-legend{display:flex; gap:14px; padding:6px 10px 8px; border-bottom:1px solid #2b3236; margin-bottom:4px; font-size:10px; color:#8a949b; letter-spacing:.6px; text-transform:uppercase;}
     .tier-legend i{display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:0;}
@@ -451,6 +481,10 @@
       display:none; text-align:center; text-decoration:none;
     }
     .download-btn:hover{border-color:#f0a35a; color:#f0a35a; background:rgba(240,163,90,.08);}
+    .save-row{display:none; gap:8px;}
+    .save-row.save-row-on{display:flex;}
+    .save-row #download{flex:1;}
+    .save-row .save-more{flex:0 0 46px; padding-left:0; padding-right:0;}
     .status{
       font-size:12px; color:var(--muted); line-height:1.5; min-height:36px; padding:10px 0 0;
       border-top:1px solid #2a3033; margin-top:auto;
@@ -493,13 +527,17 @@
 
 
     <div class="plugin">
-      <div class="plugin-header">
-        <div class="header-left">
+      <div class="plugin-header" data-tauri-drag-region>
+        <div class="header-left" data-tauri-drag-region>
           <div class="logo"><svg class="logo-wave" width="34" height="24" viewBox="0 0 34 24" aria-hidden="true"><rect x="1" y="8" width="3" height="8" rx="1.5" fill="#d8c46a"/><rect x="7" y="5" width="3" height="14" rx="1.5" fill="#d8c46a"/><rect x="13" y="2" width="3" height="20" rx="1.5" fill="#d8c46a"/><rect x="19" y="6" width="3" height="12" rx="1.5" fill="#7fd3a6"/><rect x="25" y="3.5" width="3" height="17" rx="1.5" fill="#7fd3a6"/><rect x="31" y="7.5" width="2.5" height="9" rx="1.25" fill="#7fd3a6"/></svg><span class="logo-texts"><span class="logo-name">Dialogue Clean</span><span class="logo-sub" data-i18n="logoSub">Gürültü azaltma aracı</span></span></div>
         </div>
         <div class="header-right">
           <button class="icon-btn" id="langBtn" title="Language / Dil" style="font-size:11px; font-weight:700;">EN</button>
           <button class="icon-btn" id="btnReset" title="Ayarları sıfırla">↺</button>
+          <div class="window-controls" aria-label="Window controls">
+            <button class="win-btn" id="winMinimize" title="Simge durumuna küçült" aria-label="Simge durumuna küçült"><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><rect x="0" y="5" width="11" height="1" fill="currentColor"/></svg></button>
+            <button class="win-btn win-close" id="winClose" title="Kapat" aria-label="Kapat"><svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><path d="M1 1 L10 10 M10 1 L1 10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+          </div>
         </div>
       </div>
 
@@ -688,7 +726,10 @@
           </div>
 
           <button class="process-btn" id="runBtn" data-i18n="runBtn">Sesi Temizle</button>
-          <a id="download" class="download-btn" href="#" download="temiz.wav" data-i18n="saveBtn">Kaydet</a>
+          <div class="save-row">
+            <a id="download" class="download-btn" href="#" download="temiz.wav" data-i18n="saveBtn">Kaydet</a>
+            <button class="download-btn save-more" id="saveMoreBtn" type="button" title="Farklı kaydet" style="display:none;">…</button>
+          </div>
 
           <div class="status ok" id="status" data-i18n="statusInit">Hazır. Çıktıyı dinleyebilir veya indirebilirsiniz.</div>
           <div class="meter" aria-hidden="true"><div id="meterFill" style="width: 0%;"></div></div>
@@ -905,7 +946,7 @@
 
     function updateEngineUI() {
       const v = getEngine();
-      $('dfSettings').style.display = v === 'deepfilternet' ? 'block' : 'none';
+      if (!document.body.classList.contains('tauri')) $('dfSettings').style.display = v === 'deepfilternet' ? 'block' : 'none';
       $('noExtraSettings').style.display = v === 'deepfilternet' ? 'none' : 'block';
       draw();
     }
@@ -1459,19 +1500,86 @@
           : 'DeepFilterNet işliyor...');
       setBusy(true); setStatus(msg);
       try {
-        const res = await fetch('/enhance?' + params.toString(), { method: 'POST', body: f, headers: { 'x-filename': encodeURIComponent(f.name) } });
-        if (!res.ok) {
-          const t = await res.text();
-          throw new Error(t || ('HTTP ' + res.status));
+        let blob;
+        if (window.__TAURI__) {
+          const buf = new Uint8Array(await f.arrayBuffer());
+          let bin = '';
+          const CH = 0x8000;
+          for (let i = 0; i < buf.length; i += CH) bin += String.fromCharCode(...buf.subarray(i, i + CH));
+          const resObj = await window.__TAURI__.core.invoke('enhance', {
+            params: Object.fromEntries(params.entries()),
+            fileName: f.name,
+            dataBase64: btoa(bin)
+          });
+          const raw = atob(resObj.dataBase64);
+          const bytes = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+          blob = new Blob([bytes], { type: resObj.contentType || 'audio/wav' });
+        } else {
+          const res = await fetch('/enhance?' + params.toString(), { method: 'POST', body: f, headers: { 'x-filename': encodeURIComponent(f.name) } });
+          if (!res.ok) {
+            const t = await res.text();
+            throw new Error(t || ('HTTP ' + res.status));
+          }
+          blob = await res.blob();
         }
-        const blob = await res.blob();
         if (outputObjectUrl) URL.revokeObjectURL(outputObjectUrl);
         outputObjectUrl = URL.createObjectURL(blob);
         const ext = params.get('format') === 'mp3' ? 'mp3' : 'wav';
         const base = (f.name || 'audio').replace(/.[^.]+$/, '');
         dl.href = outputObjectUrl;
         dl.download = base + '.clean.' + ext;
+        const suggestedName = base + '.clean.' + ext;
+        async function encodeBlob() {
+          const buf = new Uint8Array(await blob.arrayBuffer());
+          let bin = '';
+          const CH = 0x8000;
+          for (let i = 0; i < buf.length; i += CH) bin += String.fromCharCode(...buf.subarray(i, i + CH));
+          return btoa(bin);
+        }
+        async function saveWithDialog() {
+          const picked = await window.__TAURI__.dialog.save({ defaultPath: suggestedName });
+          if (!picked) return null;
+          const destPath = typeof picked === 'string' ? picked : picked.path;
+          return window.__TAURI__.core.invoke('save_file_to', { dataBase64: await encodeBlob(), destPath });
+        }
+        dl.onclick = async (ev) => {
+          if (!window.__TAURI__) return;
+          ev.preventDefault();
+          try {
+            let dest = null;
+            try { dest = localStorage.getItem('dc-save-dir'); } catch (_) {}
+            if (dest) {
+              const sep = dest.includes('\\') ? '\\' : '/';
+              dest = dest + sep + suggestedName;
+              await window.__TAURI__.core.invoke('save_file_to', { dataBase64: await encodeBlob(), destPath: dest });
+            } else {
+              dest = await saveWithDialog();
+              if (!dest) return;
+              try { localStorage.setItem('dc-save-dir', dest.replace(/[\\/][^\\/]+$/, '')); } catch (_) {}
+            }
+            setStatus((LANG === 'en' ? 'Saved: ' : 'Kaydedildi: ') + dest, 'ok');
+          } catch (e) {
+            setStatus('Hata: ' + (e && e.message ? e.message : e), 'err');
+          }
+        };
+        const moreBtn = document.getElementById('saveMoreBtn');
+        if (moreBtn) {
+          moreBtn.onclick = async () => {
+            if (!window.__TAURI__) return;
+            try {
+              const dest = await saveWithDialog();
+              if (!dest) return;
+              try { localStorage.setItem('dc-save-dir', dest.replace(/[\\/][^\\/]+$/, '')); } catch (_) {}
+              setStatus((LANG === 'en' ? 'Saved: ' : 'Kaydedildi: ') + dest, 'ok');
+            } catch (e) {
+              setStatus('Hata: ' + (e && e.message ? e.message : e), 'err');
+            }
+          };
+          moreBtn.style.display = 'block';
+        }
         dl.style.display = 'block';
+        dl.parentElement.classList.add('save-row-on');
         dl.textContent = LANG === 'en' ? 'Save' : 'Kaydet';
         try { outputBuffer = await decodeFile(new File([blob], 'out.' + ext)); } catch (_) { outputBuffer = null; }
         setActiveTab('output');
@@ -1576,11 +1684,22 @@
 
     window.addEventListener('resize', draw);
 
-    fetch('/health').then(r => r.json()).then(j => {
-      if (!j.ok) setStatus('FFmpeg veya model bulunamadı. server.mjs içindeki yolları kontrol edin.', 'err');
-      else if (!j.hasPython) setStatus('Hazır. (Resemble için Python bulunamadı)', 'err');
-    }).catch(()=>{});
+    (async () => {
+      try {
+        let j;
+        if (window.__TAURI__) j = await window.__TAURI__.core.invoke('health');
+        else j = await (await fetch('/health')).json();
+        if (!j.ok) setStatus(LANG === 'en' ? 'FFmpeg or model not found. Check server.mjs paths.' : 'FFmpeg veya model bulunamadı. server.mjs içindeki yolları kontrol edin.', 'err');
+        else if (!j.hasPython) setStatus(LANG === 'en' ? 'Ready. (Python not found for Resemble)' : 'Hazır. (Resemble için Python bulunamadı)', 'err');
+      } catch (_) {}
+    })();
 
+    if (window.__TAURI__) {
+      document.body.classList.add('tauri');
+      const appWindow = window.__TAURI__.window.getCurrentWindow();
+      document.getElementById('winMinimize')?.addEventListener('click', () => appWindow.minimize().catch(() => {}));
+      document.getElementById('winClose')?.addEventListener('click', () => appWindow.close().catch(() => {}));
+    }
     updateEngineUI();
     applyPreset('df_voice_clean');
     draw();
