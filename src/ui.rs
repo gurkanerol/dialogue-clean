@@ -1799,15 +1799,41 @@ impl eframe::App for App {
                     } else {
                         col((52, 58, 62))
                     };
-                    let btn = egui::Button::new(
-                        egui::RichText::new(self.t(tr, en))
-                            .color(txt_color)
-                            .size(11.0),
+                    // Sekmeler preset kutusuyla aynı yükseklikte (38px): üst/alt çizgiler hizalı
+                    let label = self.t(tr, en);
+                    let text_w = ui
+                        .painter()
+                        .layout_no_wrap(
+                            label.to_string(),
+                            FontId::new(11.0, FontFamily::Proportional),
+                            txt_color,
+                        )
+                        .size()
+                        .x;
+                    let (fill_h, border_h, txt_h) = if selected {
+                        (fill, border_col, txt_color)
+                    } else {
+                        (
+                            Color32::from_rgb(28, 33, 36),
+                            Color32::from_rgb(106, 117, 122),
+                            Color32::from_rgb(220, 226, 230),
+                        )
+                    };
+                    if text_button(
+                        ui,
+                        Vec2::new(text_w + 26.0, 38.0),
+                        4,
+                        label,
+                        fill,
+                        fill_h,
+                        border_col,
+                        border_h,
+                        txt_color,
+                        txt_h,
+                        11.0,
                     )
-                    .fill(fill)
-                    .stroke(Stroke::new(1.0, border_col))
-                    .corner_radius(CornerRadius::same(4));
-                    if ui.add(btn).clicked() {
+                    .clicked()
+                    {
                         self.set_tab(tab);
                     }
                 }
@@ -2168,20 +2194,21 @@ impl eframe::App for App {
 
                 ui.vertical(|ui| {
                     ui.set_width(stack_w);
-                    ui.set_min_height(72.0);
-                    // .display-meta (sağ hizalı mono küçük) + .upload-options
+                    // .display-meta (sağ hizalı mono küçük, sabit 16px satır) + .upload-options
                     let meta = if self.file_name.is_empty() {
                         self.t("Henüz dosya seçilmedi", "No file selected yet").to_string()
                     } else {
                         self.file_name.clone()
                     };
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(meta)
-                                .font(FontId::new(11.0, FontFamily::Monospace))
-                                .color(Color32::from_rgb(138, 148, 155)),
-                        );
-                    });
+                    let (meta_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(stack_w, 16.0), Sense::hover());
+                    ui.painter_at(meta_rect).text(
+                        Pos2::new(meta_rect.right(), meta_rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        meta,
+                        FontId::new(11.0, FontFamily::Monospace),
+                        Color32::from_rgb(138, 148, 155),
+                    );
                     ui.add_space(6.0);
                     // .upload-options kutusu
                     egui::Frame::new()
