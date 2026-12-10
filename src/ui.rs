@@ -72,6 +72,8 @@ pub struct App {
     baked_eq: [f64; 5],
     preview_peaks: Option<Vec<f32>>,
     preview_dur: f64,
+    preview_audio: Option<std::sync::Arc<Vec<u8>>>,
+    preview_pos: f64,
     clipboard: Vec<f32>,
     clipboard_sr: u32,
     undo_stack: Vec<EditUndo>,
@@ -601,6 +603,8 @@ impl App {
             baked_eq: [0.0; 5],
             preview_peaks: None,
             preview_dur: 0.0,
+            preview_audio: None,
+            preview_pos: 0.0,
             clipboard: Vec::new(),
             clipboard_sr: 0,
             undo_stack: Vec::new(),
@@ -697,6 +701,8 @@ impl App {
         self.baked_eq = [0.0; 5];
         self.preview_peaks = None;
         self.preview_dur = 0.0;
+        self.preview_audio = None;
+        self.preview_pos = 0.0;
         self.player.set_eq(self.eq, true);
         self.zoom = 1.0;
         self.view_start = 0.0;
@@ -829,6 +835,8 @@ impl App {
         self.baked_eq = [0.0; 5];
         self.preview_peaks = None;
         self.preview_dur = 0.0;
+        self.preview_audio = None;
+        self.preview_pos = 0.0;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.zoom = 1.0;
@@ -963,6 +971,11 @@ impl App {
     }
 
     fn refresh_side(&mut self, output: bool) {
+        if output {
+            // Çıkış düzenlenirse önizleme geçersizleşir
+            self.preview_peaks = None;
+            self.preview_audio = None;
+        }
         let (samples_opt, sr) = if output {
             (self.out_samples.clone(), self.out_sr)
         } else {
@@ -1328,7 +1341,10 @@ impl App {
         if tab == self.active_tab {
             return;
         }
-        self.preview_peaks = None;
+        // Önizlemeden ayrılırken konumu sakla (dönüşte aynı yerden sürsün)
+        if self.active_tab == Tab::Output && self.preview_peaks.is_some() {
+            self.preview_pos = self.player.position;
+        }
         let was_playing = self.player.is_playing();
         let pos = self.player.position;
         self.active_tab = tab;
@@ -1341,6 +1357,17 @@ impl App {
         if tab == Tab::Input && self.edit_dirty {
             if let Some(bytes) = self.edit_bytes.clone() {
                 if self.player.load_bytes_at(bytes, pos).is_ok() {
+                    if was_playing {
+                        self.player.play();
+                    }
+                    return;
+                }
+            }
+        }
+        // Önizleme aktifse Clean Output'ta önizleme sesi geri yüklenir
+        if tab == Tab::Output && self.preview_audio.is_some() {
+            if let Some(bytes) = self.preview_audio.clone() {
+                if self.player.load_bytes_at(bytes, self.preview_pos).is_ok() {
                     if was_playing {
                         self.player.play();
                     }
@@ -1422,6 +1449,10 @@ impl App {
                         }
                         self.out_dirty = false;
                         self.out_bytes = None;
+                        self.preview_peaks = None;
+                        self.preview_audio = None;
+                        self.preview_dur = 0.0;
+                        self.preview_pos = 0.0;
                         self.output_path = Some(path.clone());
                         self.active_tab = Tab::Output;
                         self.player.set_eq(self.eq, true);
@@ -1590,6 +1621,7 @@ impl App {
             return;
         }
         self.preview_peaks = None;
+        self.preview_audio = None;
         let dur = self.input_duration;
         if dur <= 0.0 {
             self.set_status(
@@ -1684,6 +1716,8 @@ impl App {
                     self.preview_peaks = Some(compute_peaks(&mono, 3600));
                 }
                 self.active_tab = Tab::Output;
+                self.preview_audio = Some(std::sync::Arc::new(out.data.clone()));
+                self.preview_pos = 0.0;
                 self.player.set_eq(self.eq, true);
                 if self.player.load_bytes(out.data).is_ok() {
                     self.player.play();
