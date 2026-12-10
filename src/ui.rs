@@ -624,6 +624,41 @@ impl App {
         }
     }
 
+    fn toggle_play(&mut self) {
+        if self.player.is_playing() {
+            self.player.pause();
+            return;
+        }
+        let at_end = self.player.duration > 0.0
+            && self.player.position >= self.player.duration - 0.05;
+        let range_start = match self.range_sel {
+            Some((a, b)) if b > a => Some(a),
+            _ => None,
+        };
+        let outside_range = match self.range_sel {
+            Some((a, b)) if b > a => {
+                self.player.position < a || self.player.position >= b
+            }
+            _ => false,
+        };
+        if at_end {
+            // Decoder tükenmiş: play() baştan yükler, sonra aralık başına al
+            self.player.play();
+            if outside_range {
+                if let Some(a) = range_start {
+                    self.player.seek(a);
+                }
+            }
+        } else {
+            if outside_range {
+                if let Some(a) = range_start {
+                    self.player.seek(a);
+                }
+            }
+            self.player.play();
+        }
+    }
+
     fn set_tab(&mut self, tab: Tab) {
         if tab == self.active_tab {
             return;
@@ -1401,7 +1436,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.poll_job();
         let range_for_player = self.range_sel;
-        let locked = self.seeking || self.seek_dragging;
+        let locked = self.seeking || self.seek_dragging || self.range_anchor.is_some();
         let loop_whole = self.loop_enabled;
         self.player.tick(range_for_player, loop_whole, locked);
 
@@ -1423,9 +1458,9 @@ impl eframe::App for App {
             self.load_file(path);
         }
 
-        let any_focused = ctx.memory(|m| m.focused().is_some());
-        if !any_focused && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
-            self.player.toggle();
+        // Space: odak hangi widget'te olursa olsun oynat/duraklat (tuşu tüket, buton da tetiklenmesin)
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            self.toggle_play();
         }
 
         if self.busy || self.player.is_playing() {
@@ -2009,7 +2044,9 @@ impl eframe::App for App {
             ui.add_space(12.0); // .display-top margin-bottom
             ui.horizontal(|ui| {
                 let avail = ui.available_width();
-                let dz_w = (avail * 0.58).max(260.0);
+                // .transport: dropzone esnek büyür, norm-stack 300px (sağ kenar hizalı)
+                let stack_w = 300.0f32;
+                let dz_w = (avail - stack_w - 8.0).max(260.0);
                 let title = self.t("Ses dosyasını sürükleyip bırakın veya tıklayın", "Drag & drop an audio file or click");
                 let sub = if self.file_name.is_empty() {
                     self.t("Dosya seçilmedi", "No file selected").to_string()
@@ -2121,6 +2158,8 @@ impl eframe::App for App {
                 }
 
                 ui.vertical(|ui| {
+                    ui.set_width(stack_w);
+                    ui.set_min_height(72.0);
                     // .display-meta (sağ hizalı mono küçük) + .upload-options
                     let meta = if self.file_name.is_empty() {
                         self.t("Henüz dosya seçilmedi", "No file selected yet").to_string()
@@ -2142,6 +2181,7 @@ impl eframe::App for App {
                         .corner_radius(CornerRadius::same(8))
                         .inner_margin(egui::Margin::symmetric(14, 12))
                         .show(ui, |ui| {
+                            ui.set_width(stack_w - 28.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 16.0;
                                 let lbl = self.t("Norm", "Norm").to_string(); ui.checkbox(&mut self.normalize, lbl);
@@ -2188,12 +2228,7 @@ impl eframe::App for App {
                 )
                 .clicked()
                 {
-                    if let Some((a, b)) = self.range_sel {
-                        if b > a && (self.player.position < a || self.player.position >= b) {
-                            self.player.seek(a);
-                        }
-                    }
-                    self.player.toggle();
+                    self.toggle_play();
                 }
                 time_label(ui, &fmt_time(self.player.position), 38.0);
                 let mut pos = self.player.position;
