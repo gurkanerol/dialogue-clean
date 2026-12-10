@@ -562,6 +562,17 @@ pub fn apply_eq_delta(samples: &mut [f32], sr: u32, deltas: &[f64; 5]) {
     limit_peaks(samples, sr, 10f64.powf(-1.5 / 20.0));
 }
 
+pub fn apply_boost(samples: &mut [f32], sr: u32, gain_db: f64) {
+    if gain_db.abs() < 0.01 {
+        return;
+    }
+    let g = 10f64.powf(gain_db / 20.0) as f32;
+    for s in samples.iter_mut() {
+        *s *= g;
+    }
+    limit_peaks(samples, sr, 10f64.powf(-1.5 / 20.0));
+}
+
 fn post_process_rust(wet_path: &Path, dry48: &[f32], o: &PostOpts) -> Result<Vec<f32>, String> {
     let wet = decode_wav_file_mono48(wet_path)?;
     let m = clamp(o.mix, 0.0, 1.0);

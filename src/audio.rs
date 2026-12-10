@@ -376,7 +376,7 @@ impl Player {
     }
 
     pub fn set_volume(&mut self, v: f64) {
-        self.volume = v.clamp(0.0, 1.0);
+        self.volume = v.clamp(0.0, 16.0);
         if let Some(s) = &self.sink {
             s.set_volume(self.volume as f32);
         }
