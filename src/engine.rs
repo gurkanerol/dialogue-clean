@@ -812,6 +812,40 @@ pub fn enhance_file(
 }
 
 
+#[cfg(test)]
+mod engine_tests {
+    use super::*;
+
+    #[test]
+    fn preview_engines_run() {
+        let sr = 48000u32;
+        let samples: Vec<f32> = (0..sr as usize * 3)
+            .map(|i| ((i as f32) * 0.01).sin() * 0.3 + ((i as f32) * 0.37).sin() * 0.1)
+            .collect();
+        let wav = encode_wav_pcm16(&samples, sr);
+        for engine in ["dpdfnet", "resemble", "deepfilternet"] {
+            let params = json!({
+                "engine": engine,
+                "mix": 1.0,
+                "normalize": false,
+                "output_gain": 1.0,
+                "format": "wav",
+            });
+            let out = enhance_file(&params, "test.wav", &wav)
+                .unwrap_or_else(|e| panic!("{} failed: {}", engine, e));
+            let (mono, osr) = decode_mono(&out.data).unwrap();
+            assert!(osr == 48000, "{} sr={}", engine, osr);
+            assert!(
+                mono.len() > sr as usize,
+                "{} output too short: {}",
+                engine,
+                mono.len()
+            );
+            eprintln!("{} ok: {} samples", engine, mono.len());
+        }
+    }
+}
+
 pub fn health() -> Value {
     let python = python_cmd();
     let df_ok = df_bin_embedded().is_ok();
