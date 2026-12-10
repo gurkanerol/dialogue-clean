@@ -54,6 +54,7 @@ pub struct App {
     dragging_eq: Option<usize>,
     seeking: bool,
     seek_dragging: bool,
+    preset_popup: bool,
     busy: bool,
     job_rx: Option<Receiver<Result<engine::EnhanceOut, String>>>,
     status: String,
@@ -321,6 +322,7 @@ fn custom_slider(
     max: f64,
     width: f32,
     thumb: f32,
+    gradient: bool,
 ) -> (egui::Response, bool) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click_and_drag());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -339,7 +341,36 @@ fn custom_slider(
     let painter = ui.painter_at(rect);
     let cy = rect.center().y;
     let track = Rect::from_min_size(Pos2::new(rect.left(), cy - 3.0), Vec2::new(width, 6.0));
-    painter.rect_filled(track, CornerRadius::same(3), col((13, 16, 17)));
+    if gradient {
+        // #loudnormDb rayı: yeşil -> altın -> kırmızı gradyanı
+        let stops: [(f32, (u8, u8, u8)); 3] = [
+            (0.0, (127, 211, 166)),
+            (0.55, (216, 196, 106)),
+            (1.0, (224, 122, 106)),
+        ];
+        let seg = (width / 40.0).ceil().max(1.0);
+        let mut i = 0u32;
+        while (i as f32) * seg < width {
+            let t = ((i as f32) * seg / width).clamp(0.0, 1.0);
+            let (c1, c2, lt) = if t < 0.55 {
+                (stops[0].1, stops[1].1, t / 0.55)
+            } else {
+                (stops[1].1, stops[2].1, (t - 0.55) / 0.45)
+            };
+            let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * lt).round() as u8;
+            let c = Color32::from_rgb(lerp(c1.0, c2.0), lerp(c1.1, c2.1), lerp(c1.2, c2.2));
+            let sx = rect.left() + (i as f32) * seg;
+            let sw = (seg + 1.0).min(rect.right() - sx);
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(sx, cy - 3.0), Vec2::new(sw, 6.0)),
+                CornerRadius::ZERO,
+                c,
+            );
+            i += 1;
+        }
+    } else {
+        painter.rect_filled(track, CornerRadius::same(3), col((13, 16, 17)));
+    }
     painter.rect_stroke(
         track,
         CornerRadius::same(3),
@@ -424,6 +455,7 @@ impl App {
             dragging_eq: None,
             seeking: false,
             seek_dragging: false,
+            preset_popup: false,
             busy: false,
             job_rx: None,
             status: String::new(),
@@ -831,10 +863,10 @@ impl App {
 
     fn waveform(&mut self, ui: &mut Ui) {
         let width = ui.available_width().max(240.0);
-        // Web sürümü: .screen 360px sabit; altında aralık ipucu + player satırı (~72px) için yer ayır.
+        // HTML .screen: 360px sabit (1242x735 pencerede taşmaz; küçükse kırp)
         let available = ui.available_height();
         let height = if available.is_finite() && available > 40.0 {
-            (available - 98.0).clamp(180.0, 480.0)
+            (available - 98.0).clamp(180.0, 360.0)
         } else {
             360.0
         };
@@ -1168,6 +1200,52 @@ impl App {
             FontId::new(10.0, FontFamily::Monospace),
             Color32::from_rgb(127, 138, 144),
         );
+        // .screen-readout: sağ üstte değer kutusu (GÜRÜLTÜ / DİP KES / SES)
+        {
+            let en = self.lang == Lang::En;
+            let readout = if en {
+                format!(
+                    "NOISE {}%\nLOW CUT {} Hz\nVOLUME {}%",
+                    self.noise.round() as i64,
+                    self.highpass.round() as i64,
+                    self.voice.round() as i64
+                )
+            } else {
+                format!(
+                    "GÜRÜLTÜ {}%\nDİP KES {} Hz\nSES {}%",
+                    self.noise.round() as i64,
+                    self.highpass.round() as i64,
+                    self.voice.round() as i64
+                )
+            };
+            let font = FontId::new(11.0, FontFamily::Monospace);
+            let galley =
+                painter.layout_no_wrap(readout.clone(), font.clone(), Color32::from_rgb(207, 216, 220));
+            let bw = galley.size().x + 16.0;
+            let bh = galley.size().y + 12.0;
+            let brect = Rect::from_min_size(
+                Pos2::new(rect.right() - 10.0 - bw, rect.top() + 30.0),
+                Vec2::new(bw, bh),
+            );
+            painter.rect_filled(
+                brect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+            );
+            painter.rect_stroke(
+                brect,
+                CornerRadius::same(4),
+                Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 15)),
+                egui::StrokeKind::Inside,
+            );
+            painter.text(
+                Pos2::new(brect.right() - 8.0, brect.top() + 6.0),
+                Align2::RIGHT_TOP,
+                readout,
+                font,
+                Color32::from_rgb(207, 216, 220),
+            );
+        }
         // .screen-hz: alt satır 0:00 / orta / son
         let dur = self.active_duration();
         let hz_col = Color32::from_rgb(109, 120, 126);
@@ -1645,6 +1723,7 @@ impl eframe::App for App {
             .show_inside(ui, |ui| {
             ui.set_min_width(0.0);
             ui.set_min_height(0.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal(|ui| {
                 for (tab, tr, en) in [
                     (Tab::Input, "GİRİŞ SİNYALİ", "INPUT SIGNAL"),
@@ -1657,16 +1736,21 @@ impl eframe::App for App {
                     } else {
                         Color32::from_rgb(20, 23, 25)
                     };
+                    // .tab.active.voice/noise/air: aktif sekme kendi renginde metin + %70 kenarlık
                     let txt_color = if selected {
-                        Color32::from_rgb(234, 240, 242)
+                        match tab {
+                            Tab::Input => col(C_GREEN),
+                            Tab::Output => col(C_ORANGE),
+                            Tab::Info => col((126, 182, 230)),
+                        }
                     } else {
                         Color32::from_rgb(143, 153, 158)
                     };
                     let border_col = if selected {
                         match tab {
-                            Tab::Input => col(C_GREEN),
-                            Tab::Output => col(C_ORANGE),
-                            Tab::Info => col((126, 182, 230)),
+                            Tab::Input => Color32::from_rgba_unmultiplied(127, 211, 166, 179),
+                            Tab::Output => Color32::from_rgba_unmultiplied(240, 163, 90, 179),
+                            Tab::Info => Color32::from_rgba_unmultiplied(126, 182, 230, 179),
                         }
                     } else {
                         col((52, 58, 62))
@@ -1684,82 +1768,245 @@ impl eframe::App for App {
                     }
                 }
 
-                ui.label(
-                    egui::RichText::new(self.t("PRESET", "PRESET"))
-                        .small()
-                        .color(col((102, 112, 117))),
+                // .preset kutusu (tek çerçeve: PRESET + iç buton + ‹ › okları)
+                let preset_w = ui.available_width();
+                let (cont_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(preset_w, 38.0), Sense::hover());
+                let inner_x = cont_rect.left() + 10.0 + 64.0;
+                let chev = 26.0f32;
+                let gap = 8.0f32;
+                let inner_w =
+                    (cont_rect.right() - 10.0 - 2.0 * chev - 2.0 * gap - inner_x).max(120.0);
+                let cy = cont_rect.center().y;
+                let btn_rect =
+                    Rect::from_min_size(Pos2::new(inner_x, cy - 15.0), Vec2::new(inner_w, 30.0));
+                let prev_rect = Rect::from_min_size(
+                    Pos2::new(btn_rect.right() + gap, cy - 13.0),
+                    Vec2::new(chev, chev),
                 );
-                let mut selected_idx = self.preset_idx;
+                let next_rect = Rect::from_min_size(
+                    Pos2::new(prev_rect.right() + gap, cy - 13.0),
+                    Vec2::new(chev, chev),
+                );
+                let pointer = ui.input(|i| i.pointer.interact_pos());
+                let pressed = ui.input(|i| i.pointer.any_pressed());
+                let hov_btn = pointer.map_or(false, |p| btn_rect.contains(p));
+                let hov_prev = pointer.map_or(false, |p| prev_rect.contains(p));
+                let hov_next = pointer.map_or(false, |p| next_rect.contains(p));
+                if hov_btn || hov_prev || hov_next {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
                 let current = self.preset().clone();
-                let current_color = tier_color(current.tier);
-                let button_text = egui::RichText::new(self.preset_name(&current)).color(current_color);
-                egui::ComboBox::from_id_salt("preset")
-                    .selected_text(button_text)
-                    .width(340.0)
-                    .show_ui(ui, |ui| {
-                        // Lejant (HTML .tier-legend)
-                        ui.horizontal(|ui| {
-                            for (label, tier) in [
-                                (self.t("Hafif", "Light"), Tier::Light),
-                                (self.t("Orta", "Medium"), Tier::Medium),
-                                (self.t("Tam", "Full"), Tier::Full),
-                            ] {
-                                ui.label(egui::RichText::new(format!("● {}", label)).color(tier_color(tier)).small());
-                            }
-                        });
-                        ui.separator();
-                        for (i, p) in self.presets.iter().enumerate() {
-                            let is_sel = i == selected_idx;
-                            let txt_color = if is_sel {
-                                col(C_ORANGE)
+                {
+                    let p = ui.painter_at(cont_rect);
+                    p.rect_filled(cont_rect, CornerRadius::same(5), col((23, 26, 28)));
+                    p.rect_stroke(
+                        cont_rect,
+                        CornerRadius::same(5),
+                        Stroke::new(1.0, col((58, 63, 67))),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.text(
+                        Pos2::new(cont_rect.left() + 10.0, cy),
+                        Align2::LEFT_CENTER,
+                        "PRESET",
+                        FontId::new(10.0, FontFamily::Proportional),
+                        Color32::from_rgb(102, 112, 117),
+                    );
+                    let (bd_col, name_col) = if hov_btn {
+                        (
+                            Color32::from_rgba_unmultiplied(127, 211, 166, 153),
+                            col(C_GREEN),
+                        )
+                    } else {
+                        (
+                            Color32::from_rgba_unmultiplied(240, 163, 90, 166),
+                            tier_color(current.tier),
+                        )
+                    };
+                    p.rect_filled(btn_rect, CornerRadius::same(6), col((22, 26, 28)));
+                    p.rect_stroke(
+                        btn_rect,
+                        CornerRadius::same(6),
+                        Stroke::new(1.0, bd_col),
+                        egui::StrokeKind::Inside,
+                    );
+                    p.circle_filled(
+                        Pos2::new(btn_rect.left() + 14.0, cy),
+                        4.0,
+                        tier_color(current.tier),
+                    );
+                    p.text(
+                        Pos2::new(btn_rect.left() + 25.0, cy),
+                        Align2::LEFT_CENTER,
+                        self.preset_name(&current),
+                        FontId::new(13.0, FontFamily::Proportional),
+                        name_col,
+                    );
+                    // caret (▾)
+                    let cxp = btn_rect.right() - 14.0;
+                    p.add(egui::Shape::convex_polygon(
+                        vec![
+                            Pos2::new(cxp - 4.0, cy - 2.0),
+                            Pos2::new(cxp + 4.0, cy - 2.0),
+                            Pos2::new(cxp, cy + 3.5),
+                        ],
+                        Color32::from_rgb(174, 183, 188),
+                        Stroke::NONE,
+                    ));
+                    for (r, kind, hov) in [
+                        (prev_rect, IconKind::ChevronLeft, hov_prev),
+                        (next_rect, IconKind::ChevronRight, hov_next),
+                    ] {
+                        p.rect_filled(r, CornerRadius::same(4), col((20, 24, 26)));
+                        p.rect_stroke(
+                            r,
+                            CornerRadius::same(4),
+                            Stroke::new(
+                                1.0,
+                                if hov {
+                                    col((106, 117, 122))
+                                } else {
+                                    col((58, 66, 70))
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        draw_icon(
+                            &p,
+                            r.center(),
+                            kind,
+                            if hov {
+                                col((220, 226, 230))
                             } else {
-                                tier_color(p.tier)
-                            };
-                            let txt = egui::RichText::new(format!("● {}", self.preset_name(p))).color(txt_color);
-                            if ui.selectable_value(&mut selected_idx, i, txt).changed() {
-                                // seçim aşağıda apply_preset ile işlenir
+                                col((143, 153, 158))
+                            },
+                        );
+                    }
+                }
+                if pressed {
+                    if let Some(pos) = pointer {
+                        if prev_rect.contains(pos) {
+                            let idx =
+                                (self.preset_idx + self.presets.len() - 1) % self.presets.len();
+                            self.apply_preset(idx);
+                            self.preset_popup = false;
+                        } else if next_rect.contains(pos) {
+                            let idx = (self.preset_idx + 1) % self.presets.len();
+                            self.apply_preset(idx);
+                            self.preset_popup = false;
+                        } else if btn_rect.contains(pos) {
+                            self.preset_popup = !self.preset_popup;
+                        }
+                    }
+                }
+                // .preset-popup (özel popup: lejant + öğeler)
+                if self.preset_popup {
+                    let mut chosen: Option<usize> = None;
+                    let area_resp = egui::Area::new(egui::Id::new("preset_popup"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(Pos2::new(btn_rect.left(), cont_rect.bottom() + 6.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.set_width(inner_w);
+                            egui::Frame::new()
+                                .fill(col((26, 31, 34)))
+                                .stroke(Stroke::new(
+                                    1.0,
+                                    Color32::from_rgba_unmultiplied(240, 163, 90, 166),
+                                ))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::same(4))
+                                .show(ui, |ui| {
+                                    ui.set_width(inner_w - 8.0);
+                                    // .tier-legend
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 14.0;
+                                        for (label, tier) in [
+                                            (self.t("HAFİF", "LIGHT"), Tier::Light),
+                                            (self.t("ORTA", "MEDIUM"), Tier::Medium),
+                                            (self.t("TAM", "FULL"), Tier::Full),
+                                        ] {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 5.0;
+                                                let (dot_rect, _) = ui.allocate_exact_size(
+                                                    Vec2::new(8.0, 14.0),
+                                                    Sense::hover(),
+                                                );
+                                                ui.painter_at(dot_rect).circle_filled(
+                                                    dot_rect.center(),
+                                                    3.5,
+                                                    tier_color(tier),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(label)
+                                                        .font(FontId::new(
+                                                            10.0,
+                                                            FontFamily::Proportional,
+                                                        ))
+                                                        .color(Color32::from_rgb(
+                                                            138, 148, 155,
+                                                        )),
+                                                );
+                                            });
+                                        }
+                                    });
+                                    ui.separator();
+                                    for (i, pr) in self.presets.iter().enumerate() {
+                                        let is_sel = i == self.preset_idx;
+                                        let (row_rect, row_resp) = ui.allocate_exact_size(
+                                            Vec2::new(inner_w - 8.0, 32.0),
+                                            Sense::click(),
+                                        );
+                                        let p2 = ui.painter_at(row_rect);
+                                        if is_sel {
+                                            p2.rect_filled(
+                                                row_rect,
+                                                CornerRadius::same(4),
+                                                Color32::from_rgba_unmultiplied(
+                                                    240, 163, 90, 31,
+                                                ),
+                                            );
+                                        }
+                                        let hov = row_resp.hovered();
+                                        let name_col = if is_sel {
+                                            col(C_ORANGE)
+                                        } else if hov {
+                                            col(C_GREEN)
+                                        } else {
+                                            Color32::from_rgb(201, 211, 216)
+                                        };
+                                        p2.circle_filled(
+                                            Pos2::new(row_rect.left() + 14.0, row_rect.center().y),
+                                            4.0,
+                                            tier_color(pr.tier),
+                                        );
+                                        p2.text(
+                                            Pos2::new(row_rect.left() + 25.0, row_rect.center().y),
+                                            Align2::LEFT_CENTER,
+                                            self.preset_name(pr),
+                                            FontId::new(12.0, FontFamily::Proportional),
+                                            name_col,
+                                        );
+                                        if row_resp.clicked() {
+                                            chosen = Some(i);
+                                        }
+                                    }
+                                });
+                        });
+                    if let Some(i) = chosen {
+                        self.apply_preset(i);
+                        self.preset_popup = false;
+                    } else if pressed {
+                        if let Some(pos) = pointer {
+                            if !btn_rect.contains(pos) && !area_resp.response.rect.contains(pos) {
+                                self.preset_popup = false;
                             }
                         }
-                    });
-                if selected_idx != self.preset_idx {
-                    self.apply_preset(selected_idx);
-                }
-                if icon_button(
-                    ui,
-                    Vec2::new(26.0, 26.0),
-                    4,
-                    col((20, 24, 26)),
-                    col((20, 24, 26)),
-                    Stroke::new(1.0, col((58, 66, 70))),
-                    Stroke::new(1.0, col((106, 117, 122))),
-                    col((143, 153, 158)),
-                    col((220, 226, 230)),
-                    IconKind::ChevronLeft,
-                )
-                .clicked()
-                {
-                    let idx = (self.preset_idx + self.presets.len() - 1) % self.presets.len();
-                    self.apply_preset(idx);
-                }
-                if icon_button(
-                    ui,
-                    Vec2::new(26.0, 26.0),
-                    4,
-                    col((20, 24, 26)),
-                    col((20, 24, 26)),
-                    Stroke::new(1.0, col((58, 66, 70))),
-                    Stroke::new(1.0, col((106, 117, 122))),
-                    col((143, 153, 158)),
-                    col((220, 226, 230)),
-                    IconKind::ChevronRight,
-                )
-                .clicked()
-                {
-                    let idx = (self.preset_idx + 1) % self.presets.len();
-                    self.apply_preset(idx);
+                    }
                 }
             });
 
+            ui.add_space(12.0); // .display-top margin-bottom
             ui.horizontal(|ui| {
                 let avail = ui.available_width();
                 let dz_w = (avail * 0.58).max(260.0);
@@ -1898,7 +2145,7 @@ impl eframe::App for App {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 16.0;
                                 let lbl = self.t("Norm", "Norm").to_string(); ui.checkbox(&mut self.normalize, lbl);
-                                let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -12.0, 110.0, 12.0);
+                                let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -12.0, 110.0, 12.0, true);
                                 if changed {
                                     self.loudnorm = (self.loudnorm * 2.0).round() / 2.0;
                                 }
@@ -1908,7 +2155,7 @@ impl eframe::App for App {
                 });
             });
 
-            ui.add_space(6.0);
+            ui.add_space(14.0); // .transport margin-bottom
             self.waveform(ui);
 
             ui.add_space(12.0);
@@ -1952,7 +2199,7 @@ impl eframe::App for App {
                 let mut pos = self.player.position;
                 let dur = self.active_duration().max(0.0);
                 let (seek_resp, seek_changed) =
-                    custom_slider(ui, &mut pos, 0.0, dur.max(0.001), seek_w, 14.0);
+                    custom_slider(ui, &mut pos, 0.0, dur.max(0.001), seek_w, 14.0, false);
                 self.seek_dragging = seek_resp.dragged();
                 if seek_changed {
                     self.player.seek(pos);
@@ -1964,7 +2211,7 @@ impl eframe::App for App {
                         .color(Color32::from_rgb(138, 148, 155)),
                 );
                 let mut vol = self.volume as f64;
-                let (_vol_resp, vol_changed) = custom_slider(ui, &mut vol, 0.0, 100.0, 96.0, 12.0);
+                let (_vol_resp, vol_changed) = custom_slider(ui, &mut vol, 0.0, 100.0, 96.0, 12.0, false);
                 if vol_changed {
                     self.volume = vol as f32;
                     self.player.set_volume(vol / 100.0);
