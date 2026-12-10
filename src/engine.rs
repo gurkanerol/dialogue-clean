@@ -493,14 +493,22 @@ fn apply_loudnorm(buf: &mut [f32], sr: u32, target_i: f64) {
     for s in buf.iter_mut() {
         *s = (*s as f64 * gain) as f32;
     }
-    // True-peak sınırı (-1.5 dBTP): aşarsa tüm dosyayı orantılı kıs
-    let peak = buf.iter().fold(0.0f32, |m, x| m.max(x.abs())) as f64;
+    // True-peak sınırı (-1.5 dBTP): yalnızca aşan tepeleri yumuşakça kıs (seviye korunur),
+    // kalan aşımı clip ile garanti altına al
     let limit = 10f64.powf(-1.5 / 20.0);
-    if peak > limit && peak > 0.0 {
-        let scale = (limit / peak) as f32;
-        for s in buf.iter_mut() {
-            *s *= scale;
-        }
+    let a_atk = (-1.0f64 / (0.001 * sr as f64)).exp();
+    let a_rel = (-1.0f64 / (0.100 * sr as f64)).exp();
+    let mut g = 1.0f64;
+    for s in buf.iter_mut() {
+        let x = *s as f64;
+        let target = if x.abs() > limit { limit / x.abs() } else { 1.0 };
+        let a = if target < g { a_atk } else { a_rel };
+        g += (1.0 - a) * (target - g);
+        *s = (x * g) as f32;
+    }
+    let lim = limit as f32;
+    for s in buf.iter_mut() {
+        *s = s.clamp(-lim, lim);
     }
 }
 
@@ -584,7 +592,7 @@ fn post_process_rust(wet_path: &Path, dry48: &[f32], o: &PostOpts) -> Result<Vec
         apply_gate(&mut buf, SR48, o.gate_db, o.gate_ratio);
     }
     if o.normalize {
-        apply_loudnorm(&mut buf, SR48, clamp(o.loudnorm_i, -24.0, -8.0));
+        apply_loudnorm(&mut buf, SR48, clamp(o.loudnorm_i, -24.0, -6.0));
     }
     let gain = clamp(o.output_gain, 0.0, 2.0);
     if (gain - 1.0).abs() > 0.001 {
@@ -618,7 +626,7 @@ pub fn enhance_file(
         lowpass = 12000.0;
     }
     let normalize = get_bool(&params, "normalize");
-    let loudnorm_i = clamp(get_f64(&params, "loudnorm_i", -16.0), -24.0, -8.0);
+    let loudnorm_i = clamp(get_f64(&params, "loudnorm_i", -16.0), -24.0, -6.0);
     let eq_gains = get_string(&params, "eq_gains", "");
     let mute_a = get_f64(&params, "mute_a", -1.0).max(0.0);
     let mute_b = get_f64(&params, "mute_b", -1.0).max(0.0);

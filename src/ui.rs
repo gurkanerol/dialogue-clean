@@ -3015,7 +3015,7 @@ impl eframe::App for App {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 16.0;
                                 let lbl = self.t("Norm", "Norm").to_string(); ui.checkbox(&mut self.normalize, lbl);
-                                let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -12.0, 110.0, 12.0, true);
+                                let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -6.0, 110.0, 12.0, true);
                                 if changed {
                                     self.loudnorm = (self.loudnorm * 2.0).round() / 2.0;
                                 }
