@@ -69,6 +69,7 @@ pub struct App {
     out_sr: u32,
     out_dirty: bool,
     out_bytes: Option<std::sync::Arc<Vec<u8>>>,
+    baked_eq: [f64; 5],
     clipboard: Vec<f32>,
     clipboard_sr: u32,
     undo_stack: Vec<EditUndo>,
@@ -594,6 +595,7 @@ impl App {
             out_sr: 0,
             out_dirty: false,
             out_bytes: None,
+            baked_eq: [0.0; 5],
             clipboard: Vec::new(),
             clipboard_sr: 0,
             undo_stack: Vec::new(),
@@ -685,6 +687,7 @@ impl App {
         self.seeking = false;
         self.seek_dragging = false;
         self.eq = [0.0; 5];
+        self.baked_eq = [0.0; 5];
         self.player.set_eq(self.eq, true);
         self.zoom = 1.0;
         self.view_start = 0.0;
@@ -813,6 +816,7 @@ impl App {
         self.out_samples = None;
         self.out_dirty = false;
         self.out_bytes = None;
+        self.baked_eq = [0.0; 5];
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.zoom = 1.0;
@@ -1508,6 +1512,7 @@ impl App {
             .map(|g| g.to_string())
             .collect::<Vec<_>>()
             .join(",");
+        self.baked_eq = self.eq;
         let (mute_a, mute_b) = match self.range_sel {
             Some((a, b)) if b > a => (a, b),
             _ => (-1.0, -1.0),
@@ -1606,8 +1611,35 @@ impl App {
             self.pick_save_dialog(&suggested)
         };
         let Some(dest) = dest_opt else { return };
-        // Düzenlenmiş çıkış varsa düzenlenen kopya kaydedilir
-        let result = if self.out_dirty {
+        // Düzenleme/EQ farkı varsa kayıt anında raya işle; yoksa dosyayı kopyala
+        let needs_delta = (0..5).any(|i| (self.eq[i] - self.baked_eq[i]).abs() > 0.01);
+        let rendered: Option<Vec<u8>> = if needs_delta {
+            let base: Option<(Vec<f32>, u32)> = if self.out_dirty {
+                match &self.out_samples {
+                    Some(s) => Some((s.clone(), self.out_sr)),
+                    None => None,
+                }
+            } else {
+                match std::fs::read(&src) {
+                    Ok(bytes) => crate::engine::decode_mono(&bytes).ok(),
+                    Err(_) => None,
+                }
+            };
+            base.and_then(|(mut samples, sr)| {
+                if sr == 0 {
+                    return None;
+                }
+                let deltas: [f64; 5] =
+                    std::array::from_fn(|i| self.eq[i] - self.baked_eq[i]);
+                crate::engine::apply_eq_delta(&mut samples, sr, &deltas);
+                Some(crate::engine::encode_wav_pcm16(&samples, sr))
+            })
+        } else {
+            None
+        };
+        let result = if let Some(bytes) = &rendered {
+            std::fs::write(&dest, bytes)
+        } else if self.out_dirty {
             match &self.out_bytes {
                 Some(b) => std::fs::write(&dest, &**b),
                 None => std::fs::copy(&src, &dest).map(|_| ()),
@@ -3159,11 +3191,11 @@ impl eframe::App for App {
                                         .strong()
                                         .color(Color32::from_rgb(127, 211, 166)),
                                 );
-                                let (_r, changed) = custom_slider(ui, &mut self.boost_db, 0.0, 18.0, 110.0, 12.0, true);
+                                let (_r, changed) = custom_slider(ui, &mut self.boost_db, -10.0, 18.0, 110.0, 12.0, true);
                                 if changed {
                                     self.boost_db = (self.boost_db * 2.0).round() / 2.0;
                                 }
-                                time_label(ui, &format!("+{:.1} dB", self.boost_db), 56.0);
+                                time_label(ui, &format!("{:+.1} dB", self.boost_db), 56.0);
                             });
                         });
                 });

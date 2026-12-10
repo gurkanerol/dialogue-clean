@@ -547,6 +547,21 @@ struct PostOpts {
 
 const SR48: u32 = 48000;
 
+pub fn decode_mono(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
+    decode_to_mono(bytes)
+}
+
+pub fn apply_eq_delta(samples: &mut [f32], sr: u32, deltas: &[f64; 5]) {
+    // Pişmiş EQ ile güncel EQ arasındaki farkı uygula (kaydederken)
+    for i in 0..5 {
+        let d = clamp(deltas[i], -24.0, 24.0);
+        if d.abs() > 0.01 {
+            apply_bq(samples, peaking_bq(EQ_FREQS[i], d, 1.414, sr as f64));
+        }
+    }
+    limit_peaks(samples, sr, 10f64.powf(-1.5 / 20.0));
+}
+
 fn post_process_rust(wet_path: &Path, dry48: &[f32], o: &PostOpts) -> Result<Vec<f32>, String> {
     let wet = decode_wav_file_mono48(wet_path)?;
     let m = clamp(o.mix, 0.0, 1.0);
