@@ -18,6 +18,11 @@ enum Tab {
     Info,
 }
 
+enum EditUndo {
+    Samples { output: bool, before: Vec<f32> },
+    Eq { before: [f64; 5] },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum StatusKind {
     Normal,
@@ -66,6 +71,8 @@ pub struct App {
     out_bytes: Option<std::sync::Arc<Vec<u8>>>,
     clipboard: Vec<f32>,
     clipboard_sr: u32,
+    undo_stack: Vec<EditUndo>,
+    redo_stack: Vec<EditUndo>,
     zoom: f64,
     view_start: f64,
     busy: bool,
@@ -569,6 +576,8 @@ impl App {
             out_bytes: None,
             clipboard: Vec::new(),
             clipboard_sr: 0,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             zoom: 1.0,
             view_start: 0.0,
             busy: false,
@@ -725,6 +734,8 @@ impl App {
         self.out_samples = None;
         self.out_dirty = false;
         self.out_bytes = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
         self.zoom = 1.0;
         self.view_start = 0.0;
 
@@ -832,6 +843,154 @@ impl App {
         );
     }
 
+    fn push_undo(&mut self, e: EditUndo) {
+        self.undo_stack.push(e);
+        if self.undo_stack.len() > 20 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+    }
+
+    fn snapshot_active(&mut self) {
+        if let Some(cur) = self.active_samples().cloned() {
+            let out = self.edit_is_output();
+            self.push_undo(EditUndo::Samples {
+                output: out,
+                before: cur,
+            });
+        }
+    }
+
+    fn refresh_side(&mut self, output: bool) {
+        let (samples_opt, sr) = if output {
+            (self.out_samples.clone(), self.out_sr)
+        } else {
+            (self.edit_samples.clone(), self.edit_sr)
+        };
+        let Some(samples) = samples_opt else {
+            return;
+        };
+        if sr == 0 {
+            return;
+        }
+        let peaks = compute_peaks(&samples, 3600);
+        let dur = samples.len() as f64 / sr as f64;
+        let bytes = encode_wav(&samples, sr);
+        if output {
+            self.output_peaks = peaks;
+            self.output_duration = dur;
+            self.out_bytes = Some(std::sync::Arc::new(bytes));
+            self.out_dirty = true;
+        } else {
+            self.input_peaks = peaks;
+            self.input_duration = dur;
+            self.edit_bytes = Some(std::sync::Arc::new(bytes));
+            self.edit_dirty = true;
+        }
+        let tab_matches = (output && self.active_tab == Tab::Output)
+            || (!output && self.active_tab == Tab::Input);
+        if tab_matches {
+            let was_playing = self.player.is_playing();
+            let pos = self.player.position;
+            self.player.set_eq(self.eq, true);
+            let b = if output {
+                self.out_bytes.clone()
+            } else {
+                self.edit_bytes.clone()
+            };
+            if let Some(b) = b {
+                if self.player.load_bytes_at(b, pos).is_ok() && was_playing {
+                    self.player.play();
+                }
+            }
+        }
+    }
+
+    fn undo(&mut self) {
+        let Some(entry) = self.undo_stack.pop() else {
+            return;
+        };
+        match entry {
+            EditUndo::Samples { output, before } => {
+                let old = if output {
+                    self.out_samples.replace(before.clone())
+                } else {
+                    self.edit_samples.replace(before.clone())
+                };
+                if let Some(cur) = old {
+                    self.redo_stack.push(EditUndo::Samples {
+                        output,
+                        before: cur,
+                    });
+                }
+                self.refresh_side(output);
+            }
+            EditUndo::Eq { before } => {
+                let cur = self.eq;
+                self.eq = before;
+                self.redo_stack.push(EditUndo::Eq { before: cur });
+                if matches!(self.active_tab, Tab::Input | Tab::Output) {
+                    self.player.set_eq(self.eq, true);
+                    self.player.reload_current();
+                }
+            }
+        }
+        self.set_status(
+            self.t("Geri alındı", "Undone").to_string(),
+            StatusKind::Ok,
+        );
+    }
+
+    fn redo(&mut self) {
+        let Some(entry) = self.redo_stack.pop() else {
+            return;
+        };
+        match entry {
+            EditUndo::Samples { output, before } => {
+                let old = if output {
+                    self.out_samples.replace(before.clone())
+                } else {
+                    self.edit_samples.replace(before.clone())
+                };
+                if let Some(cur) = old {
+                    self.undo_stack.push(EditUndo::Samples {
+                        output,
+                        before: cur,
+                    });
+                }
+                self.refresh_side(output);
+            }
+            EditUndo::Eq { before } => {
+                let cur = self.eq;
+                self.eq = before;
+                self.undo_stack.push(EditUndo::Eq { before: cur });
+                if matches!(self.active_tab, Tab::Input | Tab::Output) {
+                    self.player.set_eq(self.eq, true);
+                    self.player.reload_current();
+                }
+            }
+        }
+        self.set_status(
+            self.t("Yinelendi", "Redone").to_string(),
+            StatusKind::Ok,
+        );
+    }
+
+    fn clipboard_resampled(&self, sr: u32) -> Vec<f32> {
+        if self.clipboard_sr == sr || self.clipboard_sr == 0 {
+            self.clipboard.clone()
+        } else {
+            let ratio = self.clipboard_sr as f64 / sr as f64;
+            let out_len = ((self.clipboard.len() as f64) / ratio).round() as usize;
+            (0..out_len)
+                .map(|k| {
+                    let src_idx = ((k as f64 * ratio) as usize).min(self.clipboard.len() - 1);
+                    self.clipboard[src_idx]
+                })
+                .collect()
+        }
+    }
+
     // --- Düzenleme kısayolları (Ctrl+C/X/V/A): seçili aralığı kopyala/kes/yapıştır ---
     fn edit_is_output(&self) -> bool {
         self.active_tab == Tab::Output
@@ -929,6 +1088,7 @@ impl App {
             return;
         };
         let sr = self.active_sr();
+        self.snapshot_active();
         let cut: Vec<f32> = {
             let Some(samples) = self.active_samples() else {
                 return;
@@ -968,21 +1128,11 @@ impl App {
             );
             return;
         }
-        let clip: Vec<f32> = if self.clipboard_sr == sr || self.clipboard_sr == 0 {
-            self.clipboard.clone()
-        } else {
-            let ratio = self.clipboard_sr as f64 / sr as f64;
-            let out_len = ((self.clipboard.len() as f64) / ratio).round() as usize;
-            (0..out_len)
-                .map(|k| {
-                    let src_idx = ((k as f64 * ratio) as usize).min(self.clipboard.len() - 1);
-                    self.clipboard[src_idx]
-                })
-                .collect()
-        };
+        let clip = self.clipboard_resampled(sr);
         let clip_len = clip.len();
         let at = ((self.player.position * sr as f64) as usize)
             .min(self.active_samples().map_or(0, |s| s.len()));
+        self.snapshot_active();
         if let Some(samples) = self.active_samples_mut() {
             samples.splice(at..at, clip);
         } else {
@@ -997,6 +1147,53 @@ impl App {
             format!(
                 "{} ({:.1} {})",
                 self.t("Yapıştırıldı", "Pasted"),
+                clip_len as f64 / sr as f64,
+                self.t("sn", "s")
+            ),
+            StatusKind::Ok,
+        );
+    }
+
+    fn paste_mix(&mut self) {
+        // Shift+Ctrl+V: panodakini imleç konumuna karıştırarak (üst üste ekleyerek) yapıştır
+        if self.active_samples().is_none() {
+            self.edit_unavailable();
+            return;
+        }
+        let sr = self.active_sr();
+        if self.clipboard.is_empty() || sr == 0 {
+            self.set_status(
+                self.t("Pano boş — önce Ctrl+C", "Clipboard empty — Ctrl+C first")
+                    .to_string(),
+                StatusKind::Err,
+            );
+            return;
+        }
+        let clip = self.clipboard_resampled(sr);
+        let clip_len = clip.len();
+        let at = ((self.player.position * sr as f64) as usize)
+            .min(self.active_samples().map_or(0, |s| s.len()));
+        self.snapshot_active();
+        if let Some(samples) = self.active_samples_mut() {
+            let end = at + clip_len;
+            if end > samples.len() {
+                samples.resize(end, 0.0);
+            }
+            for (dst, src) in samples[at..end].iter_mut().zip(clip.iter()) {
+                *dst += *src;
+            }
+        } else {
+            return;
+        }
+        self.after_edit();
+        self.range_sel = Some((
+            at as f64 / sr as f64,
+            (at + clip_len) as f64 / sr as f64,
+        ));
+        self.set_status(
+            format!(
+                "{} ({:.1} {})",
+                self.t("Karıştırılarak yapıştırıldı", "Mixed paste"),
                 clip_len as f64 / sr as f64,
                 self.t("sn", "s")
             ),
@@ -1023,47 +1220,7 @@ impl App {
 
     fn after_edit(&mut self) {
         let is_out = self.edit_is_output();
-        let samples_opt = if is_out {
-            self.out_samples.clone()
-        } else {
-            self.edit_samples.clone()
-        };
-        let Some(samples) = samples_opt else {
-            return;
-        };
-        let sr = self.active_sr();
-        if sr == 0 {
-            return;
-        }
-        let peaks = compute_peaks(&samples, 3600);
-        let dur = samples.len() as f64 / sr as f64;
-        let bytes = encode_wav(&samples, sr);
-        if is_out {
-            self.output_peaks = peaks;
-            self.output_duration = dur;
-            self.out_bytes = Some(std::sync::Arc::new(bytes));
-            self.out_dirty = true;
-        } else {
-            self.input_peaks = peaks;
-            self.input_duration = dur;
-            self.edit_bytes = Some(std::sync::Arc::new(bytes));
-            self.edit_dirty = true;
-        }
-        if matches!(self.active_tab, Tab::Input | Tab::Output) {
-            let was_playing = self.player.is_playing();
-            let pos = self.player.position;
-            self.player.set_eq(self.eq, true);
-            let b = if is_out {
-                self.out_bytes.clone()
-            } else {
-                self.edit_bytes.clone()
-            };
-            if let Some(b) = b {
-                if self.player.load_bytes_at(b, pos).is_ok() && was_playing {
-                    self.player.play();
-                }
-            }
-        }
+        self.refresh_side(is_out);
     }
 
     fn set_tab(&mut self, tab: Tab) {
@@ -1527,6 +1684,7 @@ impl App {
                         }
                         if let Some(idx) = hit {
                             self.dragging_eq = Some(idx);
+                            self.push_undo(EditUndo::Eq { before: self.eq });
                             let mid = rect.center().y;
                             let amp = rect.height() * 0.35;
                             let g = (((mid - pos.y) / amp) * 12.0).round().clamp(-12.0, 12.0);
@@ -2056,7 +2214,16 @@ impl eframe::App for App {
             }
             (c, x, v)
         });
-        if ev_copy {
+        // Shift+Ctrl+V: egui-winit bunu Paste olayına çevirmez (shift dışlanır), Key olayı gelir
+        let shift_ctrl_v = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. }
+                    if modifiers.shift && (modifiers.ctrl || modifiers.command))
+            })
+        });
+        if shift_ctrl_v {
+            self.paste_mix();
+        } else if ev_copy {
             self.copy_range();
         } else if ev_cut {
             self.cut_range();
@@ -2064,6 +2231,18 @@ impl eframe::App for App {
             self.paste_clipboard();
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::A)) {
             self.select_all();
+        }
+
+        // Undo/redo: Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                egui::Key::Z,
+            ) || i.consume_key(egui::Modifiers::CTRL, egui::Key::Y)
+        }) {
+            self.redo();
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Z)) {
+            self.undo();
         }
 
         // Zoom kısayolları: Ctrl+= yakınlaş, Ctrl+- uzaklaş, Ctrl+0 sıfırla (merkez: çalma konumu)
