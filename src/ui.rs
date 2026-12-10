@@ -274,6 +274,45 @@ fn icon_button(
     resp
 }
 
+#[allow(clippy::too_many_arguments)]
+fn text_button(
+    ui: &mut Ui,
+    size: Vec2,
+    radius: u8,
+    text: &str,
+    fill: Color32,
+    fill_hover: Color32,
+    border: Color32,
+    border_hover: Color32,
+    text_col: Color32,
+    text_hover: Color32,
+    font_size: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter_at(rect);
+    let hov = resp.hovered();
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(radius),
+        if hov { fill_hover } else { fill },
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(radius),
+        Stroke::new(1.0, if hov { border_hover } else { border }),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::new(font_size, FontFamily::Proportional),
+        if hov { text_hover } else { text_col },
+    );
+    resp
+}
+
 /// HTML .seek-bar/.vol-bar karşılığı: 6px koyu ray + 3px köşeli açık tutamak.
 fn custom_slider(
     ui: &mut Ui,
@@ -1288,6 +1327,11 @@ impl eframe::App for App {
         let loop_whole = self.loop_enabled;
         self.player.tick(range_for_player, loop_whole, locked);
 
+        // Pencere sabit boyutlu: büyütme durumu oluşursa anında geri al (çift tıklama dahil)
+        if ctx.input(|i| i.viewport().maximized == Some(true)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+        }
+
         // Sürükle-bırak dosya
         let dropped: Vec<PathBuf> = ctx
             .input(|i| {
@@ -1327,9 +1371,6 @@ impl eframe::App for App {
                     );
                     if drag_resp.drag_started() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-                    if drag_resp.double_clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
                     }
                     let p = ui.painter_at(drag_rect);
                     // Logo waveform'i (HTML'deki barlar)
@@ -1434,6 +1475,36 @@ impl eframe::App for App {
                 });
             });
 
+        // --- Alt bilgi şeridi (.footnote: tam genişlik, 11px) ---
+        egui::Panel::bottom("footnote")
+            .frame(
+                egui::Frame::new()
+                    .fill(col((22, 26, 28)))
+                    .stroke(Stroke::new(1.0, col((51, 57, 61))))
+                    .inner_margin(egui::Margin::symmetric(18, 10)),
+            )
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Created by Gurkanerol · MIT Lisansı · © 2026")
+                            .font(FontId::new(11.0, FontFamily::Proportional))
+                            .color(Color32::from_rgb(111, 122, 128)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                self.t(
+                                    "Waveform'a tıkla/sürükle: dinleme konumu · Space: oynat/duraklat",
+                                    "Click/drag waveform to seek · Space play/pause",
+                                ),
+                            )
+                            .font(FontId::new(11.0, FontFamily::Proportional))
+                            .color(Color32::from_rgb(111, 122, 128)),
+                        );
+                    });
+                });
+            });
+
         // --- Sağ panel (.side birebir: koyu, ince çizgi, 20px iç boşluk) ---
         egui::Panel::right("side")
             .default_size(320.0)
@@ -1447,101 +1518,121 @@ impl eframe::App for App {
             .show_inside(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 14.0;
 
-                // Çıkış paneli (panel-box)
-                egui::Frame::group(ui.style())
-                    .fill(col((23, 27, 29)))
-                    .stroke(Stroke::new(1.0, col((47, 54, 57))))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(egui::Margin::same(14))
-                    .show(ui, |ui| {
-                        ui.label(
-                            egui::RichText::new(self.t("ÇIKIŞ", "OUTPUT"))
-                                .small()
-                                .color(Color32::from_rgb(220, 227, 231)),
-                        );
-                        ui.add_space(4.0);
-                        let clean_text = self.t("Sesi Temizle", "Clean Audio");
-                        let btn = egui::Button::new(egui::RichText::new(clean_text).strong().size(13.0))
-                            .fill(col((20, 24, 26)))
-                            .stroke(Stroke::new(1.0, col((58, 66, 70))));
-                        if ui.add_sized([ui.available_width(), 42.0], btn).clicked() {
-                            self.start_enhance();
+                // .process-btn (kutısız, tam genişlik; busy iken :disabled renkleri)
+                let clean_text = self.t("SESİ TEMİZLE", "CLEAN AUDIO");
+                let (p_fill, p_fill_h, p_border, p_border_h, p_text, p_text_h) = if self.busy {
+                    (
+                        col((47, 90, 63)),
+                        col((47, 90, 63)),
+                        col((94, 165, 122)),
+                        col((94, 165, 122)),
+                        col((217, 255, 233)),
+                        col((217, 255, 233)),
+                    )
+                } else {
+                    (
+                        col((20, 24, 26)),
+                        col((29, 39, 37)),
+                        col((58, 66, 70)),
+                        col((94, 165, 122)),
+                        col((143, 153, 158)),
+                        col(C_GREEN),
+                    )
+                };
+                let proc_resp = text_button(
+                    ui,
+                    Vec2::new(ui.available_width(), 46.0),
+                    4,
+                    clean_text,
+                    p_fill,
+                    p_fill_h,
+                    p_border,
+                    p_border_h,
+                    p_text,
+                    p_text_h,
+                    13.0,
+                );
+                if proc_resp.clicked() && !self.busy {
+                    self.start_enhance();
+                }
+                if self.busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(self.t("İşleniyor...", "Processing..."));
+                    });
+                }
+
+                // .save-row (yalnız çıktı varken): Kaydet + …
+                if self.output_path.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let w = (ui.available_width() - 46.0 - 8.0).max(80.0);
+                        if text_button(
+                            ui,
+                            Vec2::new(w, 40.0),
+                            6,
+                            self.t("Kaydet", "Save"),
+                            col((26, 31, 34)),
+                            col((43, 42, 39)),
+                            col((74, 85, 90)),
+                            col(C_ORANGE),
+                            col((213, 220, 223)),
+                            col(C_ORANGE),
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            self.save_output(false);
                         }
-                        if self.busy {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                ui.label(self.t("İşleniyor...", "Processing..."));
-                            });
-                        }
-                        if self.output_path.is_some() {
-                            ui.add_space(8.0);
-                            ui.horizontal(|ui| {
-                                let w = (ui.available_width() - 54.0).max(80.0);
-                                let save_btn = egui::Button::new(egui::RichText::new(self.t("Kaydet", "Save")))
-                                    .fill(col((26, 31, 33)))
-                                    .stroke(Stroke::new(1.0, col((74, 85, 90))));
-                                if ui.add_sized([w, 34.0], save_btn).clicked() {
-                                    self.save_output(false);
-                                }
-                                let more_btn = egui::Button::new(egui::RichText::new("..."))
-                                    .fill(col((26, 31, 33)))
-                                    .stroke(Stroke::new(1.0, col((74, 85, 90))));
-                                if ui.add_sized([46.0, 34.0], more_btn).clicked() {
-                                    self.save_output(true);
-                                }
-                            });
+                        if text_button(
+                            ui,
+                            Vec2::new(46.0, 40.0),
+                            6,
+                            "…",
+                            col((26, 31, 34)),
+                            col((43, 42, 39)),
+                            col((74, 85, 90)),
+                            col(C_ORANGE),
+                            col((213, 220, 223)),
+                            col(C_ORANGE),
+                            13.0,
+                        )
+                        .clicked()
+                        {
+                            self.save_output(true);
                         }
                     });
-
-                // Durum (status) — HTML'deki gibi ince üst çizgi + renkli metin
-                let color = match self.status_kind {
-                    StatusKind::Ok => Color32::from_rgb(142, 216, 173),
-                    StatusKind::Err => Color32::from_rgb(240, 154, 141),
-                    StatusKind::Busy => Color32::from_rgb(216, 196, 106),
-                    StatusKind::Normal => Color32::from_rgb(170, 180, 186),
-                };
-                ui.separator();
-                ui.label(egui::RichText::new(&self.status).size(12.0).color(color));
-                // Meter (ince bar)
-                let meter_w = ui.available_width();
-                let (meter_rect, _) = ui.allocate_exact_size(Vec2::new(meter_w, 6.0), Sense::hover());
-                let painter = ui.painter_at(meter_rect);
-                painter.rect_filled(
-                    meter_rect,
-                    CornerRadius::same(99),
-                    col((15, 18, 19)),
-                );
-                painter.rect_stroke(
-                    meter_rect,
-                    CornerRadius::same(99),
-                    Stroke::new(1.0, col((45, 52, 56))),
-                    egui::StrokeKind::Inside,
-                );
-                let fill_w = if self.busy { meter_rect.width() * 0.65 } else { 0.0 };
-                if fill_w > 0.0 {
-                    let fill_rect = Rect::from_min_size(
-                        meter_rect.min,
-                        Vec2::new(fill_w, meter_rect.height()),
-                    );
-                    painter.rect_filled(fill_rect, CornerRadius::same(99), col(C_GREEN));
                 }
 
-                ui.add_space(2.0);
-                ui.separator();
-                let note = self.preset_note(self.preset()).to_string();
-                ui.label(egui::RichText::new(note).size(11.0).color(Color32::from_rgb(154, 164, 170)));
-                if let Some(path) = &self.file_path {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{}: {} ({:.2} MB)",
-                            self.t("Dosya", "File"),
-                            path.file_name().unwrap_or_default().to_string_lossy(),
-                            self.file_size as f64 / 1024.0 / 1024.0
-                        ))
-                        .size(11.0)
-                        .color(Color32::from_rgb(154, 164, 170)),
+                // .status (margin-top:auto: panelin altında) + .meter
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    let meter_w = ui.available_width();
+                    let (meter_rect, _) =
+                        ui.allocate_exact_size(Vec2::new(meter_w, 6.0), Sense::hover());
+                    let painter = ui.painter_at(meter_rect);
+                    painter.rect_filled(meter_rect, CornerRadius::same(99), col((15, 18, 19)));
+                    painter.rect_stroke(
+                        meter_rect,
+                        CornerRadius::same(99),
+                        Stroke::new(1.0, col((45, 52, 56))),
+                        egui::StrokeKind::Inside,
                     );
-                }
+                    let fill_w = if self.busy { meter_rect.width() * 0.65 } else { 0.0 };
+                    if fill_w > 0.0 {
+                        let fill_rect =
+                            Rect::from_min_size(meter_rect.min, Vec2::new(fill_w, meter_rect.height()));
+                        painter.rect_filled(fill_rect, CornerRadius::same(99), col(C_GREEN));
+                    }
+                    let color = match self.status_kind {
+                        StatusKind::Ok => Color32::from_rgb(142, 216, 173),
+                        StatusKind::Err => Color32::from_rgb(240, 154, 141),
+                        StatusKind::Busy => Color32::from_rgb(216, 196, 106),
+                        StatusKind::Normal => Color32::from_rgb(170, 180, 186),
+                    };
+                    ui.label(egui::RichText::new(&self.status).size(12.0).color(color));
+                    ui.separator();
+                });
             });
 
         // --- Merkez (.display-wrap birebir: kömür gradyan, 20px iç boşluk) ---
@@ -1556,9 +1647,9 @@ impl eframe::App for App {
             ui.set_min_height(0.0);
             ui.horizontal(|ui| {
                 for (tab, tr, en) in [
-                    (Tab::Input, "Giriş Sinyali", "Input Signal"),
-                    (Tab::Output, "Temiz Çıkış", "Clean Output"),
-                    (Tab::Info, "Ayar Özeti", "Settings Summary"),
+                    (Tab::Input, "GİRİŞ SİNYALİ", "INPUT SIGNAL"),
+                    (Tab::Output, "TEMİZ ÇIKIŞ", "CLEAN OUTPUT"),
+                    (Tab::Info, "AYAR ÖZETİ", "SETTINGS SUMMARY"),
                 ] {
                     let selected = self.active_tab == tab;
                     let fill = if selected {
@@ -1797,14 +1888,23 @@ impl eframe::App for App {
                         );
                     });
                     ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let lbl = self.t("Norm", "Norm").to_string(); ui.checkbox(&mut self.normalize, lbl);
-                        let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -12.0, 110.0, 12.0);
-                        if changed {
-                            self.loudnorm = (self.loudnorm * 2.0).round() / 2.0;
-                        }
-                        time_label(ui, &format!("{} dB", self.loudnorm), 56.0);
-                    });
+                    // .upload-options kutusu
+                    egui::Frame::new()
+                        .fill(col((25, 29, 31)))
+                        .stroke(Stroke::new(1.0, col((47, 54, 57))))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 16.0;
+                                let lbl = self.t("Norm", "Norm").to_string(); ui.checkbox(&mut self.normalize, lbl);
+                                let (_r, changed) = custom_slider(ui, &mut self.loudnorm, -20.0, -12.0, 110.0, 12.0);
+                                if changed {
+                                    self.loudnorm = (self.loudnorm * 2.0).round() / 2.0;
+                                }
+                                time_label(ui, &format!("{} dB", self.loudnorm), 56.0);
+                            });
+                        });
                 });
             });
 
