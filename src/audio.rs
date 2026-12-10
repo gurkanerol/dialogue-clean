@@ -4,12 +4,150 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+struct BandState {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl BandState {
+    fn process(&mut self, x: f32) -> f32 {
+        let x = x as f64;
+        let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2 - self.a1 * self.y1
+            - self.a2 * self.y2;
+        self.x2 = self.x1;
+        self.x1 = x;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y as f32
+    }
+}
+
+fn biquad_coeffs(kind: u8, freq: f64, gain_db: f64, q: f64, sr: f64) -> (f64, f64, f64, f64, f64) {
+    // RBJ biquad: kind 0=lowshelf, 1=peaking, 2=highshelf (web WebAudio ile aynı)
+    let a = 10f64.powf(gain_db / 40.0);
+    let w0 = 2.0 * std::f64::consts::PI * freq / sr;
+    let cosw = w0.cos();
+    let alpha = w0.sin() / (2.0 * q);
+    let (b0, b1, b2, a0, a1, a2) = match kind {
+        0 => {
+            let sq = 2.0 * a.sqrt() * alpha;
+            (
+                a * ((a + 1.0) - (a - 1.0) * cosw + sq),
+                2.0 * a * ((a - 1.0) - (a + 1.0) * cosw),
+                a * ((a + 1.0) - (a - 1.0) * cosw - sq),
+                (a + 1.0) + (a - 1.0) * cosw + sq,
+                -2.0 * ((a - 1.0) + (a + 1.0) * cosw),
+                (a + 1.0) + (a - 1.0) * cosw - sq,
+            )
+        }
+        2 => {
+            let sq = 2.0 * a.sqrt() * alpha;
+            (
+                a * ((a + 1.0) + (a - 1.0) * cosw + sq),
+                -2.0 * a * ((a - 1.0) + (a + 1.0) * cosw),
+                a * ((a + 1.0) + (a - 1.0) * cosw - sq),
+                (a + 1.0) - (a - 1.0) * cosw + sq,
+                2.0 * ((a - 1.0) - (a + 1.0) * cosw),
+                (a + 1.0) - (a - 1.0) * cosw - sq,
+            )
+        }
+        _ => (
+            1.0 + alpha * a,
+            -2.0 * cosw,
+            1.0 - alpha * a,
+            1.0 + alpha / a,
+            -2.0 * cosw,
+            1.0 - alpha / a,
+        ),
+    };
+    (b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0)
+}
+
+struct EqSource<S> {
+    inner: S,
+    states: Vec<Vec<BandState>>,
+    chan: usize,
+}
+
+impl<S: Source> EqSource<S> {
+    fn new(inner: S, gains: &[f64; 5], enabled: bool) -> Self {
+        let sr = inner.sample_rate().get() as f64;
+        let chans = inner.channels().get() as usize;
+        let freqs = [60.0, 250.0, 1000.0, 4000.0, 12000.0];
+        let kinds = [0u8, 1, 1, 1, 2];
+        let mut states = Vec::new();
+        for _ in 0..chans {
+            let mut bands = Vec::new();
+            for i in 0..5 {
+                let g = if enabled { gains[i] } else { 0.0 };
+                let (b0, b1, b2, a1, a2) = biquad_coeffs(kinds[i], freqs[i], g, 0.9, sr);
+                bands.push(BandState {
+                    b0,
+                    b1,
+                    b2,
+                    a1,
+                    a2,
+                    x1: 0.0,
+                    x2: 0.0,
+                    y1: 0.0,
+                    y2: 0.0,
+                });
+            }
+            states.push(bands);
+        }
+        Self {
+            inner,
+            states,
+            chan: 0,
+        }
+    }
+}
+
+impl<S: Source> Iterator for EqSource<S> {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        let x = self.inner.next()?;
+        let ch = self.chan % self.states.len();
+        self.chan = (self.chan + 1) % self.states.len();
+        let mut y = x;
+        for st in &mut self.states[ch] {
+            y = st.process(y);
+        }
+        Some(y)
+    }
+}
+
+impl<S: Source> Source for EqSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+    fn channels(&self) -> std::num::NonZero<u16> {
+        self.inner.channels()
+    }
+    fn sample_rate(&self) -> std::num::NonZero<u32> {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+}
+
 pub struct Player {
     handle: Option<MixerDeviceSink>,
     sink: Option<RodioPlayer>,
     path: Option<PathBuf>,
+    data: Option<std::sync::Arc<Vec<u8>>>,
     pending_reload: Option<f64>,
     ended: bool,
+    eq_gains: [f64; 5],
+    eq_enabled: bool,
     pub duration: f64,
     pub position: f64,
     pub playing: bool,
@@ -29,8 +167,11 @@ impl Player {
             handle: None,
             sink: None,
             path: None,
+            data: None,
             pending_reload: None,
             ended: false,
+            eq_gains: [0.0; 5],
+            eq_enabled: false,
             duration: 0.0,
             position: 0.0,
             playing: false,
@@ -53,6 +194,20 @@ impl Player {
         self.load_at(path, 0.0)
     }
 
+    pub fn set_eq(&mut self, gains: [f64; 5], enabled: bool) {
+        self.eq_gains = gains;
+        self.eq_enabled = enabled;
+    }
+
+    pub fn reload_current(&mut self) {
+        let pos = self.position;
+        self.reload_from(pos);
+    }
+
+    fn wrap_eq<S: Source>(&self, src: S) -> EqSource<S> {
+        EqSource::new(src, &self.eq_gains, self.eq_enabled)
+    }
+
     fn load_at(&mut self, path: &Path, pos: f64) -> Result<(), String> {
         self.ensure_handle()?;
         self.stop_internal();
@@ -67,13 +222,50 @@ impl Player {
         let sink = RodioPlayer::connect_new(&handle.mixer());
         sink.set_volume(self.volume as f32);
         if pos > 0.05 {
-            sink.append(decoder.skip_duration(Duration::from_secs_f64(pos)));
+            sink.append(self.wrap_eq(decoder.skip_duration(Duration::from_secs_f64(pos))));
         } else {
-            sink.append(decoder);
+            sink.append(self.wrap_eq(decoder));
         }
         sink.pause();
         self.sink = Some(sink);
         self.path = Some(path.to_path_buf());
+        self.data = None;
+        self.position = pos.clamp(0.0, self.duration.max(0.0));
+        self.playing = false;
+        self.pending_reload = None;
+        self.ended = false;
+        Ok(())
+    }
+
+    pub fn load_bytes(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        self.load_bytes_at(std::sync::Arc::new(bytes), 0.0)
+    }
+
+    pub fn load_bytes_at(
+        &mut self,
+        bytes: std::sync::Arc<Vec<u8>>,
+        pos: f64,
+    ) -> Result<(), String> {
+        self.ensure_handle()?;
+        self.stop_internal();
+        let reader = std::io::Cursor::new((*bytes).clone());
+        let decoder = Decoder::new(reader).map_err(|e| e.to_string())?;
+        self.duration = decoder
+            .total_duration()
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        let handle = self.handle.as_ref().unwrap();
+        let sink = RodioPlayer::connect_new(&handle.mixer());
+        sink.set_volume(self.volume as f32);
+        if pos > 0.05 {
+            sink.append(self.wrap_eq(decoder.skip_duration(Duration::from_secs_f64(pos))));
+        } else {
+            sink.append(self.wrap_eq(decoder));
+        }
+        sink.pause();
+        self.sink = Some(sink);
+        self.data = Some(bytes);
+        self.path = None;
         self.position = pos.clamp(0.0, self.duration.max(0.0));
         self.playing = false;
         self.pending_reload = None;
@@ -219,6 +411,12 @@ impl Player {
 
     fn reload_from(&mut self, target: f64) {
         let was_playing = self.playing;
+        if let Some(bytes) = self.data.clone() {
+            if self.load_bytes_at(bytes, target).is_ok() && was_playing {
+                self.play();
+            }
+            return;
+        }
         let Some(p) = self.path.clone() else { return };
         if self.load(&p).is_ok() {
             if !self.seek_ok(target) {
@@ -237,7 +435,7 @@ impl Player {
     }
 }
 
-pub fn decode_waveform(path: &Path) -> Result<(Vec<f32>, f64), String> {
+pub fn decode_waveform(path: &Path) -> Result<(Vec<f32>, f64, u32), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let reader = BufReader::new(file);
     let decoder = Decoder::new(reader).map_err(|e| e.to_string())?;
@@ -260,7 +458,7 @@ pub fn decode_waveform(path: &Path) -> Result<(Vec<f32>, f64), String> {
     } else {
         0.0
     };
-    Ok((mono, dur))
+    Ok((mono, dur, sample_rate as u32))
 }
 
 pub fn compute_peaks(samples: &[f32], bars: usize) -> Vec<f32> {
