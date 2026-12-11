@@ -207,6 +207,12 @@ pub fn run_clean(
     } else {
         unique_path(&want)
     };
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {}", parent.display(), e))?;
+        }
+    }
     std::fs::write(&dest, &data)
         .map_err(|e| format!("cannot write {}: {}", dest.display(), e))?;
     Ok(CleanResult {
