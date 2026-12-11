@@ -417,6 +417,11 @@ fn mcp_tools() -> Value {
             "name": "health",
             "description": "Report engine availability (embedded DeepFilterNet, Python for Resemble/DPDFNet).",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "list_models",
+            "description": "List the models Dialogue Clean connects to (DeepFilterNet 3, Resemble Enhance, DPDFNet) with availability status, requirements and the presets using each model.",
+            "inputSchema": {"type": "object", "properties": {}}
         }
     ])
 }
@@ -428,6 +433,53 @@ fn mcp_tool_result(text: String, is_error: bool) -> Value {
     })
 }
 
+fn models_json() -> Value {
+    let health = engine::health();
+    let df_ok = health.get("deepFilter").and_then(|v| v.as_str()) == Some("embedded");
+    let py_ok = health.get("hasPython").and_then(|v| v.as_bool()).unwrap_or(false);
+    let presets_for = |engine_id: &str| -> Vec<Value> {
+        presets()
+            .iter()
+            .filter(|p| p.engine == engine_id)
+            .map(|p| json!({"id": p.id, "name": p.name_en, "tier": tier_name(p.tier)}))
+            .collect()
+    };
+    json!({
+        "models": [
+            {
+                "id": "deepfilternet",
+                "name": "DeepFilterNet 3",
+                "engine_id": "deepfilternet",
+                "available": df_ok,
+                "status": if df_ok { "embedded in exe (offline)" } else { "not found" },
+                "sample_rate": 48000,
+                "requires": "none (embedded binary)",
+                "presets": presets_for("deepfilternet"),
+            },
+            {
+                "id": "resemble",
+                "name": "Resemble Enhance",
+                "engine_id": "resemble",
+                "available": py_ok,
+                "status": if py_ok { "python ready (model downloads on first use)" } else { "python 3.12 not found" },
+                "sample_rate": 48000,
+                "requires": "Python 3.12 + requirements.txt (torch, resemble-enhance, ...); GPU recommended",
+                "presets": presets_for("resemble"),
+            },
+            {
+                "id": "dpdfnet",
+                "name": "DPDFNet",
+                "engine_id": "dpdfnet",
+                "available": py_ok,
+                "status": if py_ok { "python ready (model ~14 MB downloads on first use)" } else { "python 3.12 not found" },
+                "sample_rate": 48000,
+                "requires": "Python 3.12 + requirements.txt (dpdfnet, onnxruntime-gpu, ...)",
+                "presets": presets_for("dpdfnet"),
+            },
+        ]
+    })
+}
+
 fn mcp_call(params: &Value) -> Value {
     let name = params
         .get("name")
@@ -436,6 +488,7 @@ fn mcp_call(params: &Value) -> Value {
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     match name {
         "list_presets" => mcp_tool_result(presets_json().to_string(), false),
+        "list_models" => mcp_tool_result(models_json().to_string(), false),
         "health" => mcp_tool_result(engine::health().to_string(), false),
         "clean_audio" => {
             let Some(input_path) = args.get("input_path").and_then(|v| v.as_str()) else {
