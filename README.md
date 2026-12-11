@@ -125,6 +125,42 @@ Run the test suite (engine tests + EQ unit test):
 cargo test --release
 ```
 
+## Headless mode: CLI & MCP
+
+The same exe works without opening the GUI. Headless modes skip the single-instance guard and share the exact engine core with the GUI.
+
+### CLI
+
+```powershell
+.\dialogue-clean.exe presets --json
+.\dialogue-clean.exe clean ses.mp3 --preset df_voice_clean --boost 6 --json
+.\dialogue-clean.exe clean ses.mp3 --preset "Word-Safe" --eq "0,3,0,-2,2" -o temiz.wav
+.\dialogue-clean.exe --help
+```
+
+`clean` options: `--preset <id|name>`, `--eq "g1,g2,g3,g4,g5"` (60/250/1k/4k/12k dB), `--boost <dB>` (−10…+18), `-o/--output <path>`, `--overwrite` (default: auto-suffix, never overwrite), `--json`. Exit code 0 on success, 1 on error.
+
+### MCP server (for AI agents)
+
+Run the exe with `--mcp` and register it as an MCP stdio server in your agent client, e.g.:
+
+```json
+{
+  "mcpServers": {
+    "dialogue-clean": {
+      "command": "C:\\path\\to\\dialogue-clean.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+Tools:
+
+- `clean_audio` — clean a file by path: `input_path` (required), `preset` (id or name, default Podcast), `output_path` (default: `<input>-clean.wav` next to the input), `overwrite`, `boost_db`, `eq` (5 gains). Returns the output path, preset, engine, duration and size.
+- `list_presets` — all 9 presets with ids, engines and tiers.
+- `health` — engine availability (embedded DeepFilterNet, Python for Resemble/DPDFNet).
+
 ## Project structure
 
 ```
@@ -135,6 +171,7 @@ src/
   engine.rs    ffmpeg-free engine core: decode/resample, embedded DeepFilterNet extraction,
                embedded Python sidecars, Rust post-DSP (filters, EQ bake, gate, limiter), EQ delta & boost at save
   audio.rs     rodio player (seek with reload fallback, loop detection), live biquad EQ chain, waveform peaks
+  headless.rs  CLI (`clean`, `presets`) and MCP stdio server (`--mcp`) sharing the engine core
   presets.rs   the 9 preset definitions and tiers
   i18n.rs      Turkish strings behind t() (UI is forced to English)
 denoise_resemble.py / denoise_dpdfnet.py   Python engine sidecars (embedded into the exe)
