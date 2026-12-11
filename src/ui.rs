@@ -1920,20 +1920,6 @@ impl App {
         }
     }
 
-    fn cli_install(&mut self) {
-        match crate::integrations::install_cli() {
-            Ok(m) => self.set_status(m, StatusKind::Ok),
-            Err(e) => self.set_status(e, StatusKind::Err),
-        }
-    }
-
-    fn cli_remove(&mut self) {
-        match crate::integrations::remove_cli() {
-            Ok(m) => self.set_status(m, StatusKind::Ok),
-            Err(e) => self.set_status(e, StatusKind::Err),
-        }
-    }
-
     fn waveform(&mut self, ui: &mut Ui) {
         let width = ui.available_width().max(240.0);
         // HTML .screen: 360px sabit (1242x735 pencerede taşmaz; küçükse kırp)
@@ -3205,7 +3191,7 @@ impl eframe::App for App {
                     });
                 }
 
-                // Entegrasyonlar: MCP / CLI kur–kaldır
+                // Entegrasyonlar: MCP kur-kaldır
                 ui.add_space(6.0);
                 ui.label(
                     egui::RichText::new(self.t("ENTEGRASYONLAR", "INTEGRATIONS"))
@@ -3248,44 +3234,6 @@ impl eframe::App for App {
                     .clicked()
                     {
                         self.mcp_remove();
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let w = ((ui.available_width() - 8.0) / 2.0).max(80.0);
-                    if text_button(
-                        ui,
-                        Vec2::new(w, 38.0),
-                        6,
-                        self.t("CLI Kur", "CLI Install"),
-                        col((26, 31, 34)),
-                        col((43, 42, 39)),
-                        col((74, 85, 90)),
-                        col(C_GREEN),
-                        col((213, 220, 223)),
-                        col(C_GREEN),
-                        13.0,
-                    )
-                    .clicked()
-                    {
-                        self.cli_install();
-                    }
-                    if text_button(
-                        ui,
-                        Vec2::new(w, 38.0),
-                        6,
-                        self.t("CLI Kaldır", "CLI Remove"),
-                        col((26, 31, 34)),
-                        col((43, 42, 39)),
-                        col((74, 85, 90)),
-                        col(C_ORANGE),
-                        col((213, 220, 223)),
-                        col(C_ORANGE),
-                        13.0,
-                    )
-                    .clicked()
-                    {
-                        self.cli_remove();
                     }
                 });
 

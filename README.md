@@ -127,7 +127,7 @@ cargo test --release
 
 ## Headless mode: CLI & MCP
 
-The same exe works without opening the GUI. Headless modes skip the single-instance guard and share the exact engine core with the GUI. The side panel's **INTEGRATIONS** buttons (**MCP Install / MCP Remove**, **CLI Install / CLI Remove**) set this up in one click: MCP registers `dialogue-clean --mcp` into detected client configs (Claude Desktop, Cursor, Claude Code, OpenCode); CLI creates a `dialogue-clean` shim in `%USERPROFILE%\.local\bin` and adds that folder to your user PATH.
+The same exe works without opening the GUI. Headless modes skip the single-instance guard and share the exact engine core with the GUI. The side panel's **INTEGRATIONS** buttons (**MCP Install / MCP Remove**) set MCP up in one click: they register `dialogue-clean --mcp` into detected client configs (Claude Desktop, Cursor, Claude Code, OpenCode) or remove that entry. The CLI is used by invoking the exe path directly (e.g. from shortcuts or scripts).
 
 ### CLI
 
