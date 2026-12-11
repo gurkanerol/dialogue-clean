@@ -4,6 +4,7 @@ mod audio;
 mod engine;
 mod headless;
 mod i18n;
+mod integrations;
 mod presets;
 mod ui;
 
