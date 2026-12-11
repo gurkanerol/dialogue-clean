@@ -642,6 +642,42 @@ pub struct EnhanceOut {
     pub content_type: String,
 }
 
+/// Preset + ayarlar -> motor parametreleri (GUI, CLI ve MCP ortak çekirdeği)
+pub fn enhance_params_for(
+    p: &crate::presets::Preset,
+    noise_pct: f64,
+    highpass: f64,
+    voice_pct: f64,
+    eq: &[f64; 5],
+    mute_a: f64,
+    mute_b: f64,
+) -> Value {
+    let eq_gains = eq.iter().map(|g| g.to_string()).collect::<Vec<_>>().join(",");
+    json!({
+        "engine": p.engine,
+        "mix": (noise_pct / 100.0).clamp(0.0, 1.0),
+        "highpass": highpass,
+        "lowpass": 0,
+        "normalize": false,
+        "loudnorm_i": -16.0,
+        "output_gain": voice_pct / 100.0,
+        "format": "wav",
+        "df_postfilter": p.df_postfilter,
+        "df_atten": p.df_atten,
+        "df_beta": p.df_beta,
+        "resemble_lambd": p.resemble_lambd,
+        "resemble_denoise_only": p.resemble_denoise_only,
+        "resemble_nfe": p.resemble_nfe,
+        "resemble_tau": p.resemble_tau,
+        "dpdfnet_attn": p.dpdf_atten,
+        "gate": p.gate_db,
+        "gate_ratio": p.gate_ratio,
+        "eq_gains": eq_gains,
+        "mute_a": mute_a,
+        "mute_b": mute_b,
+    })
+}
+
 pub fn enhance_file(
     params: &Value,
     file_name: &str,

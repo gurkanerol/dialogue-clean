@@ -2,6 +2,7 @@
 
 mod audio;
 mod engine;
+mod headless;
 mod i18n;
 mod presets;
 mod ui;
@@ -80,6 +81,14 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 fn main() -> eframe::Result<()> {
+    // Başsız modlar (CLI / MCP): tek-pencere korumasından önce, GUI açmadan çıkar
+    let cli_args: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if headless::is_headless(&cli_args) {
+        std::process::exit(headless::run(&cli_args));
+    }
+
     // Tek pencere: eski kopyaların açık kalıp karışıklık yaratmasını önle
     let lock_path = std::env::temp_dir().join("dialogue-clean.lock");
     let my_pid = std::process::id();

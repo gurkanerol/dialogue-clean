@@ -1519,39 +1519,15 @@ impl App {
 
     fn enhance_params(&self, mute_a: f64, mute_b: f64) -> serde_json::Value {
         let preset = self.preset().clone();
-        let mut mix = (self.noise as f64 / 100.0).clamp(0.0, 1.0);
-        if preset.engine == "resemble" && preset.id != "resemble_safe" {
-            mix = mix.min(1.0);
-        }
-        let eq_gains = self
-            .eq
-            .iter()
-            .map(|g| g.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        json!({
-            "engine": preset.engine,
-            "mix": mix,
-            "highpass": self.highpass as f64,
-            "lowpass": 0,
-            "normalize": false,
-            "loudnorm_i": -16.0,
-            "output_gain": self.voice as f64 / 100.0,
-            "format": "wav",
-            "df_postfilter": preset.df_postfilter,
-            "df_atten": preset.df_atten,
-            "df_beta": preset.df_beta,
-            "resemble_lambd": preset.resemble_lambd,
-            "resemble_denoise_only": preset.resemble_denoise_only,
-            "resemble_nfe": preset.resemble_nfe,
-            "resemble_tau": preset.resemble_tau,
-            "dpdfnet_attn": preset.dpdf_atten,
-            "gate": preset.gate_db,
-            "gate_ratio": preset.gate_ratio,
-            "eq_gains": eq_gains,
-            "mute_a": mute_a,
-            "mute_b": mute_b,
-        })
+        crate::engine::enhance_params_for(
+            &preset,
+            self.noise as f64,
+            self.highpass as f64,
+            self.voice as f64,
+            &self.eq,
+            mute_a,
+            mute_b,
+        )
     }
 
     fn start_enhance(&mut self) {
