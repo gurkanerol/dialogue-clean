@@ -158,6 +158,7 @@ Run the exe with `--mcp` and register it as an MCP stdio server in your agent cl
 Tools:
 
 - `clean_audio` — clean a file by path: `input_path` (required), `preset` (id or name, default Podcast), `output_path` (default: `<input>-clean.wav` next to the input), `overwrite`, `boost_db`, `eq` (5 gains). Returns the output path, preset, engine, duration and size.
+- `clean_batch` — clean many files in one call: `input_paths` (array, max 100), `preset`, `output_dir`, `overwrite`, `boost_db`, `eq`. Returns per-file results with success/failure counts (chunk long batches into ~20 files per call).
 - `list_presets` — all 9 presets with ids, engines and tiers.
 - `health` — engine availability (embedded DeepFilterNet, Python for Resemble/DPDFNet).
 - `list_models` — the models it connects to (DeepFilterNet 3, Resemble Enhance, DPDFNet) with availability, requirements and the presets using each.

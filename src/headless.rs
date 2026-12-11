@@ -409,6 +409,22 @@ fn mcp_tools() -> Value {
             }
         },
         {
+            "name": "clean_batch",
+            "description": "Clean multiple audio files in one call (processed sequentially on the server). Prefer chunks of at most ~20 files per call for long recordings. Returns per-file results with successes and errors.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "input_paths": {"type": "array", "items": {"type": "string"}, "description": "Paths to input audio files (max 100 per call)"},
+                    "preset": {"type": "string", "description": "Preset id or display name (default df_voice_clean)", "default": "df_voice_clean"},
+                    "output_dir": {"type": "string", "description": "Folder for outputs (<name>-clean.wav files). Default: next to each input."},
+                    "overwrite": {"type": "boolean", "description": "Overwrite outputs if they exist (default false: auto-suffix)", "default": false},
+                    "boost_db": {"type": "number", "description": "Manual boost in dB, -10..+18 (default 0)", "default": 0},
+                    "eq": {"type": "array", "items": {"type": "number"}, "description": "5 EQ gains in dB for 60/250/1k/4k/12k bands (default all 0)"}
+                },
+                "required": ["input_paths"]
+            }
+        },
+        {
             "name": "list_presets",
             "description": "List all 9 Dialogue Clean presets with ids, engines and tiers.",
             "inputSchema": {"type": "object", "properties": {}}
@@ -480,6 +496,19 @@ fn models_json() -> Value {
     })
 }
 
+fn mcp_eq(args: &Value) -> Result<[f64; 5], String> {
+    let mut eq = [0.0; 5];
+    if let Some(arr) = args.get("eq").and_then(|v| v.as_array()) {
+        if arr.len() != 5 {
+            return Err("eq must have exactly 5 numbers (60,250,1k,4k,12k)".to_string());
+        }
+        for (i, v) in arr.iter().enumerate() {
+            eq[i] = v.as_f64().unwrap_or(0.0).clamp(-12.0, 12.0);
+        }
+    }
+    Ok(eq)
+}
+
 fn mcp_call(params: &Value) -> Value {
     let name = params
         .get("name")
@@ -511,18 +540,10 @@ fn mcp_call(params: &Value) -> Value {
                 .and_then(|v| v.as_f64())
                 .unwrap_or(0.0)
                 .clamp(-10.0, 18.0);
-            let mut eq = [0.0; 5];
-            if let Some(arr) = args.get("eq").and_then(|v| v.as_array()) {
-                if arr.len() != 5 {
-                    return mcp_tool_result(
-                        "eq must have exactly 5 numbers (60,250,1k,4k,12k)".to_string(),
-                        true,
-                    );
-                }
-                for (i, v) in arr.iter().enumerate() {
-                    eq[i] = v.as_f64().unwrap_or(0.0).clamp(-12.0, 12.0);
-                }
-            }
+            let eq = match mcp_eq(&args) {
+                Ok(eq) => eq,
+                Err(e) => return mcp_tool_result(e, true),
+            };
             match run_clean(
                 Path::new(input_path),
                 preset,
@@ -544,6 +565,75 @@ fn mcp_call(params: &Value) -> Value {
                 ),
                 Err(e) => mcp_tool_result(e, true),
             }
+        }
+        "clean_batch" => {
+            let Some(paths) = args.get("input_paths").and_then(|v| v.as_array()) else {
+                return mcp_tool_result("input_paths (array) is required".to_string(), true);
+            };
+            if paths.is_empty() {
+                return mcp_tool_result("input_paths is empty".to_string(), true);
+            }
+            if paths.len() > 100 {
+                return mcp_tool_result(
+                    "too many files in one call (max 100); chunk the batch".to_string(),
+                    true,
+                );
+            }
+            let preset = args
+                .get("preset")
+                .and_then(|v| v.as_str())
+                .unwrap_or(DEFAULT_PRESET);
+            let output_dir = args
+                .get("output_dir")
+                .and_then(|v| v.as_str())
+                .map(PathBuf::from);
+            let overwrite = args
+                .get("overwrite")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let boost_db = args
+                .get("boost_db")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .clamp(-10.0, 18.0);
+            let eq = match mcp_eq(&args) {
+                Ok(eq) => eq,
+                Err(e) => return mcp_tool_result(e, true),
+            };
+            let mut results: Vec<Value> = Vec::new();
+            let mut succeeded = 0usize;
+            for p in paths {
+                let Some(input_path) = p.as_str() else {
+                    results.push(json!({"input_path": p, "error": "path is not a string"}));
+                    continue;
+                };
+                let output = output_dir.as_ref().map(|dir| {
+                    let stem = Path::new(input_path)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "audio".to_string());
+                    dir.join(format!("{}-clean.wav", stem))
+                });
+                match run_clean(Path::new(input_path), preset, eq, boost_db, output, overwrite) {
+                    Ok(r) => {
+                        succeeded += 1;
+                        results.push(json!({
+                            "input_path": input_path,
+                            "output_path": r.output_path.to_string_lossy(),
+                            "preset": r.preset_id,
+                            "engine": r.engine,
+                            "duration_sec": (r.duration_sec * 100.0).round() / 100.0,
+                            "bytes": r.bytes,
+                        }));
+                    }
+                    Err(e) => results.push(json!({"input_path": input_path, "error": e})),
+                }
+            }
+            let failed = results.len() - succeeded;
+            mcp_tool_result(
+                json!({"results": results, "succeeded": succeeded, "failed": failed}).to_string(),
+                succeeded == 0,
+            )
         }
         other => mcp_tool_result(format!("unknown tool '{}'", other), true),
     }
